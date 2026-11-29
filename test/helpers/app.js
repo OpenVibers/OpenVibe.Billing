@@ -42,7 +42,7 @@ async function boot(opts = {}) {
         ? require('openvibe-sdk/valkey').createValkey({ url: process.env.OV_TEST_VALKEY_URL, prefix: `ov:billing-test:${crypto.randomBytes(6).toString('hex')}:` }) : null;
     const app = await createApp({ config, db, env, now: () => Date.now() + clock.offset, log, limitsNow: opts.limitsNow, valkey, accountSend: opts.accountSend, fetchImpl: opts.fetchImpl });
     await app.locals.keys.refresh();
-    const server = await new Promise((resolve) => { const s = http.createServer(app); s.listen(0, '127.0.0.1', () => resolve(s)); });
+    const server = await new Promise((resolve) => { const s = http.createServer(app); s.keepAliveTimeout = 120_000; s.listen(0, '127.0.0.1', () => resolve(s)); });
     const base = `http://127.0.0.1:${server.address().port}`;
     const ctx = app.locals.ctx;
 
