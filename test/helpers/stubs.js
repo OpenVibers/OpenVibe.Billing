@@ -13,7 +13,10 @@ const http = require('http');
 const crypto = require('crypto');
 const { serviceAuth, ids } = require('openvibe-contracts');
 
+// Idle keep-alive sockets stay open for the whole run: with Node's 5 s default the server closed one just as fetch
+// reused it after a long PGlite setup (cutover.test.js on the forge node, whose CPU quota pauses timers: ECONNRESET).
 function listen(server) {
+    server.keepAliveTimeout = 120_000;
     return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 }
 function readBody(req) {
