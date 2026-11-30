@@ -167,6 +167,12 @@ let n = 0;
     });
 
     await check('insufficient Vibes: billing.insufficient_funds, left unrated, promo draw rolled back; rated after a top-up and the retry delay', async () => {
+        // Mid-month on the test's clock: a grant is the month's (promo period 'month'), and the retry delay below (an hour)
+        // took the last hour of a month into the next one, where the grant had ended (red 2026-11-30 23:00-24:00 UTC).
+        const before = t.clock.offset;
+        const now = new Date(t.ctx.now());
+        t.clock.offset += Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 15, 12) - now.getTime();
+        try {
         await grant(carol, 10);
         const rec = await store(reading(carol, { quantity: 5 }));    // 50 gross, 10 promo, 40 from Vibes; carol has none
         const out = await sweep();
@@ -185,6 +191,7 @@ let n = 0;
         assert.strictEqual(Number(r.vibes_charged), 40);
         assert.strictEqual(Number(r.promo_bits), 10);
         assert.strictEqual(await credit(carol), 60);
+        } finally { t.clock.offset = before; }
     });
 
     await check('a reading with no person to charge (no subject, an app) is left unrated with rating_error, no txn', async () => {
