@@ -7,7 +7,8 @@ const { policyData } = require('../server/policy');
 
 (async () => {
     // The data from the default rates (Live's values, docs/economic-inventory.md).
-    const t = await boot();
+    // Today's rates alone (test/fair-fees.test.js covers the scheduled change): this test reads the same after its day.
+    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: 'off' } });
     try {
         const d = policyData(t.config.rates, { authority: t.config.authority });
         assert.deepStrictEqual(d.purchase.tiers.map((x) => [x.from, x.to, x.price_per_100_cents]), [
@@ -40,7 +41,7 @@ const { policyData } = require('../server/policy');
     } finally { await t.close(); }
 
     // Configured rates change the page, not the code; Billing as the ledger says so.
-    const t2 = await boot({ env: { BILLING_ESCROW_DAYS: '7', BILLING_MIN_CASHOUT_BITS: '1000', BILLING_SUB_SHARE_PCT: '80', BILLING_AUTHORITY: 'billing' } });
+    const t2 = await boot({ env: { BILLING_NEXT_RATES_FROM: 'off', BILLING_ESCROW_DAYS: '7', BILLING_MIN_CASHOUT_BITS: '1000', BILLING_SUB_SHARE_PCT: '80', BILLING_AUTHORITY: 'billing' } });
     try {
         const html = await (await fetch(`${t2.base}/policy`)).text();
         assert.ok(html.includes('7 days') && html.includes('1,000 Vibes ($10.00)') && html.includes('80%') && html.includes('OpenVibe Billing keeps the ledger'));

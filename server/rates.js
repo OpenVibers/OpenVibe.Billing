@@ -31,14 +31,42 @@ function createRates(r) {
         return best;
     }
 
+    /** The card processor's fee on a purchase of `cents`, added at checkout and named there (0 when none is set). */
+    const processingFeeCents = (cents) => (cents > 0 && (r.processingFeePct > 0 || r.processingFeeFixedCents > 0) ? Math.round((cents * (r.processingFeePct || 0)) / 100 + (r.processingFeeFixedCents || 0)) : 0);
+    /** What OpenVibe keeps of a tip of `bits` (rounded; never the whole tip). */
+    const creatorFeeBits = (bits) => (r.creatorFeePct > 0 ? Math.min(Math.max(0, bits - 1), Math.round((bits * r.creatorFeePct) / 100)) : 0);
+
     /** Subscription split: the creator's share (bits) of a base price (cents). */
     const subShareBits = (baseCents) => bitsForValueCents(Math.floor((baseCents * r.subSharePct) / 100));
     const siteFeeCents = (baseCents) => Math.round((baseCents * r.siteRouteFeePct) / 100);
 
     /** Snapshot recorded on each transaction. */
-    const snapshot = (extra = {}) => ({ bits_per_usd: r.bitsPerUsd, ...extra });
+    const snapshot = (extra = {}) => ({ bits_per_usd: r.bitsPerUsd, ...(r.creatorFeePct ? { creator_fee_pct: r.creatorFeePct } : {}), ...(r.processingFeePct || r.processingFeeFixedCents ? { processing_fee_pct: r.processingFeePct, processing_fee_cents: r.processingFeeFixedCents } : {}), ...extra });
 
-    return { ...r, valueCents, bitsForValueCents, priceCents, bitsForPriceCents, subShareBits, siteFeeCents, snapshot };
+    return { ...r, creatorFeePct: r.creatorFeePct || 0, processingFeePct: r.processingFeePct || 0, processingFeeFixedCents: r.processingFeeFixedCents || 0,
+        valueCents, bitsForValueCents, priceCents, bitsForPriceCents, subShareBits, siteFeeCents, processingFeeCents, creatorFeeBits, snapshot };
 }
 
-module.exports = { createRates };
+/**
+ * Today's rates, and a scheduled change: `rates` until `next.from`, then `rates` with `next`'s values over them. The
+ * returned object reads `now()` on every property access, so a change applies at its moment without a restart, and
+ * every transaction records (snapshot) the rates it was made at.
+ */
+function createSchedule(base, next = null, now = () => Date.now()) {
+    const current = createRates(base);
+    if (!next || !Number.isFinite(next.from)) return Object.assign(current, { schedule: { next: null } });
+    const { from, ...over } = next;
+    const later = createRates({ ...base, ...over });
+    const pick = () => (now() >= from ? later : current);
+    return new Proxy({}, {
+        get(_t, k) {
+            if (k === 'schedule') return { from, next: now() >= from ? null : later, current: pick() };
+            return pick()[k];
+        },
+        has(_t, k) { return k in pick(); },
+        ownKeys() { return Reflect.ownKeys(pick()); },
+        getOwnPropertyDescriptor(_t, k) { const v = pick()[k]; return v === undefined ? undefined : { value: v, enumerable: true, configurable: true, writable: false }; },
+    });
+}
+
+module.exports = { createRates, createSchedule };

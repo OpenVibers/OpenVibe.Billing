@@ -21,7 +21,7 @@ const { instrument } = require('openvibe-shared/metrics');
 const { createRelease } = require('openvibe-shared/release');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
-const { createRates } = require('./rates');
+const { createSchedule } = require('./rates');
 const { createKeyProvider, createIdentity, createProjects, createApps } = require('./network');
 const { createAuth } = require('./api/auth');
 const { v1Router } = require('./api/v1');
@@ -58,7 +58,7 @@ async function createApp(opts = {}) {
     });
     // ctx.env is the raw environment the owner-settings store reads its x-env pins from; the service reads the
     // settings themselves through ctx.configStore (D11). Tests pass their own env through here.
-    const ctx = { db, config, env: opts.env || process.env, rates: createRates(config.rates), now: opts.now || (() => Date.now()), network: identity, log, outbox, fetchImpl };
+    const ctx = { db, config, env: opts.env || process.env, rates: createSchedule(config.rates, config.ratesNext, opts.now || (() => Date.now())), now: opts.now || (() => Date.now()), network: identity, log, outbox, fetchImpl };
     // D11 owner settings: `billing.credits` is the source of the Balance switches, the top-up terms and the
     // hold lease; `billing.vibes` holds the Vibes Pay limits and the Get Vibes with Balance switch. The env pins
     // keep today's variables winning while they are set; a change applies live.
@@ -174,7 +174,7 @@ async function createApp(opts = {}) {
         }
     });
     app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nAllow: /policy\nDisallow: /\n'));
-    app.use(require('./policy').policyRouter({ config }));
+    app.use(require('./policy').policyRouter({ config, now: ctx.now }));
     app.use(consoleRouter({ ctx, adapters, keys, fetchImpl }));
     app.use((req, res) => http.sendProblem(res, 404, 'not_found', { ctx: req.ov }));
     // Malformed JSON and other body-parser errors.

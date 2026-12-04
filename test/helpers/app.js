@@ -25,6 +25,9 @@ async function boot(opts = {}) {
         POWERCHAT_WEBHOOK_SECRET: 'pc-secret',
         POWERCHAT_SITE_USERNAME: 'openvibe',
         ...(stripe ? { STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_API_BASE: stripe.url } : {}),
+        // Today's rates unless a test schedules a change itself (test/fair-fees.test.js): a dated change in the
+        // config must never make other tests read differently once its day comes.
+        BILLING_NEXT_RATES_FROM: 'off',
         ...(opts.env || {}),
     };
     for (const k of Object.keys(require.cache)) if (k.includes(`${path.sep}server${path.sep}`)) delete require.cache[k];
