@@ -42,7 +42,7 @@ const { createSchedule } = require('../server/rates');
     } finally { await before.close(); }
 
     // From the day on.
-    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z' } });
+    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
     try {
         const fan = t.user(9101, 'fan');
         const creator = t.user(9102, 'creator');
@@ -86,6 +86,9 @@ const { createSchedule } = require('../server/rates');
             const o = offers(t.ctx, t.app.locals.adapters || {}).vibes;
             assert.deepStrictEqual([o.scale, o.processing_fee, o.creator_receives_pct, o.next], [2, { pct: 2.9, cents: 30 }, 95, undefined]);
             assert.strictEqual(t.ctx.rates.vibesScale, 2);
+            const me = await fetch(`${t.base}/api/me/vibes`, { headers: { Authorization: `Bearer ${t.network.signUser({ subject_id: fan.id, username: 'fan' })}` } });
+            assert.strictEqual(me.status, 200);
+            assert.strictEqual((await me.json()).scale, 2, 'the menu\'s Vibes line reads the same scale');
         });
         await check('a subscription: the creator keeps 95 %', async () => {
             assert.strictEqual(t.ctx.rates.subShareBits(499), 474);
