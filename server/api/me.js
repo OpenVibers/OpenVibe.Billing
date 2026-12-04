@@ -5,7 +5,7 @@
  * Vibes next to OpenCoins; the wallet shows Balance, the projects the person administers, and the moves between them.
  *
  *   GET /api/me/vibes      Authorization: Bearer <the person's Network user JWT>
- *     → 200 { subject, currency: 'vibes-bits', credit, payable, bits_per_usd }
+ *     → 200 { subject, currency: 'vibes-bits', credit, payable, bits_per_usd, scale } (scale 2 at par: 400 reads 4.00)
  *           credit: Vibes to spend; payable: Vibes received as a creator, to cash out
  *     → 409 billing.not_authoritative while OpenVibe.Live is still the ledger (BILLING_AUTHORITY unset): Billing's
  *           numbers are a shadow then, so the chip stays hidden rather than show them
@@ -88,7 +88,7 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
         const s = req.person.subject;
         res.json({
             subject: { type: 'user', id: s }, currency: 'vibes-bits',
-            credit: await balance(ctx.db, A.credit(s)), payable: await balance(ctx.db, A.payable(s)), bits_per_usd: ctx.rates.bitsPerUsd,
+            credit: await balance(ctx.db, A.credit(s)), payable: await balance(ctx.db, A.payable(s)), bits_per_usd: ctx.rates.bitsPerUsd, scale: ctx.rates.vibesScale,
         });
     });
 
