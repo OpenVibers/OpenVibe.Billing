@@ -13,7 +13,7 @@
 const { validate } = require('openvibe-contracts');
 const { post, getTxn, requireFunds, money } = require('../ledger');
 const { enqueue } = require('../outbox');
-const { A, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, positiveInt, text } = require('./common');
+const { A, BITS, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, positiveInt, text } = require('./common');
 const { summary } = require('./purchases');
 
 const KINDS = ['tip', 'donation', 'paid_interaction'];
@@ -39,14 +39,16 @@ async function create(ctx, input) {
         const existing = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(input.idempotencyKey);
         if (existing) return { txn: await getTxn(db, existing.id), replay: true };
         await requireFunds(db, A.credit(from), amount, 'credit');
+        const fee = rates.creatorFeeBits(amount);
         const { txn } = await post(ctx, {
             type: 'donation',
             idempotencyKey: input.idempotencyKey,
-            entries: [entry(A.credit(from), -amount), entry(A.payable(to), amount)],
+            // What OpenVibe keeps of a tip (the fair-fees schedule: 5 %) goes to platform revenue; the creator gets the rest.
+            entries: [entry(A.credit(from), -amount), entry(A.payable(to), amount - fee), ...(fee ? [entry(A.revenue(BITS), fee)] : [])],
             actor: input.actor,
             fromSubject: from,
             toSubject: to,
-            metadata: { kind, amount_bits: amount, target, message, rates: rates.snapshot() },
+            metadata: { kind, amount_bits: amount, ...(fee ? { fee_bits: fee, creator_bits: amount - fee } : {}), target, message, rates: rates.snapshot() },
         });
         await enqueue(ctx, { event_type: 'billing.transaction.settled', subject: { type: 'transaction', id: txn.id }, payload: summary(txn), traceId: input.traceId });
         return { txn, replay: false };
@@ -65,12 +67,14 @@ async function refund(ctx, input) {
         const remaining = orig.metadata.amount_bits - done;
         const amount = input.amount != null ? positiveInt(input.amount, 'amount') : remaining;
         if (amount > remaining) fail(409, 'billing.already_reversed', `only ${remaining} bits of ${orig.id} remain refundable`);
-        await requireFunds(db, A.payable(orig.to_subject), amount, "recipient's payable");
+        // A tip that paid a fee gives it back in proportion: the creator returns their part, the platform its part.
+        const feeBack = orig.metadata.fee_bits ? Math.round((amount * orig.metadata.fee_bits) / orig.metadata.amount_bits) : 0;
+        await requireFunds(db, A.payable(orig.to_subject), amount - feeBack, "recipient's payable");
         const { txn } = await post(ctx, {
             type: 'refund',
             idempotencyKey: input.idempotencyKey,
             reversesTxn: orig.id,
-            entries: [entry(A.payable(orig.to_subject), -amount), entry(A.credit(orig.from_subject), amount)],
+            entries: [entry(A.payable(orig.to_subject), -(amount - feeBack)), ...(feeBack ? [entry(A.revenue(BITS), -feeBack)] : []), entry(A.credit(orig.from_subject), amount)],
             actor: input.actor,
             fromSubject: orig.to_subject,
             toSubject: orig.from_subject,

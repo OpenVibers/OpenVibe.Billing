@@ -55,7 +55,10 @@ async function create(ctx, input) {
     if (kind === 'purchase') {
         row.bits = positiveInt(input.bits, 'bits', rates.maxBits);
         if (row.bits < rates.minPurchaseBits) fail(422, 'billing.amount_too_small', `the minimum purchase is ${rates.minPurchaseBits} bits`);
-        row.amount_cents = rates.priceCents(row.bits);
+        // The price of the Vibes, and the card processor's own fee on top of it, named (fair-fees schedule).
+        const price = rates.priceCents(row.bits);
+        row.fee_cents = rates.processingFeeCents(price);
+        row.amount_cents = price + row.fee_cents;
     } else if (kind === 'subscription') {
         row.streamer_subject = userSubject(input.streamer, 'streamer');
         if (row.streamer_subject === subject) fail(422, 'billing.self_dealing', 'you cannot subscribe to yourself');
@@ -76,6 +79,7 @@ async function create(ctx, input) {
         fail(422, 'billing.invalid_input', "kind must be 'purchase' or 'subscription'");
     }
     row.metadata = { rates: rates.snapshot({ price_tiers: kind === 'purchase' ? rates.priceTiers : undefined, sub_share_pct: rates.subSharePct, site_route_fee_pct: rates.siteRouteFeePct }) };
+    if (kind === 'purchase' && row.fee_cents) row.metadata.processing_fee_cents = row.fee_cents;
     if (row.receiving_account) row.metadata.receiving_account = row.receiving_account;
     if (row.tier) Object.assign(row.metadata, { tier: row.tier, tier_price_cents: row.amount_cents - row.fee_cents });
     await db.prepare(`INSERT INTO payment_intents (id, provider, provider_ref, kind, subject, streamer_subject, amount_cents, fee_cents, bits, route,

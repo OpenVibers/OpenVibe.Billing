@@ -105,6 +105,19 @@ function loadConfig(env = process.env) {
             clientSecret: env.OV_OAUTH_CLIENT_SECRET || '',
         },
 
+        // The fair-fees schedule (the owner, 12-04: "$1 equals 1.00 Vibes … take a small cut, 5% from streamers …
+        // undercut … transparent"): Vibes at par (100 Vibes for $1, shown as 1.00), the card processor's own fee added
+        // at checkout as what it is, creators keep 95 % of tips and subscriptions. The policy page announces it from now
+        // and it applies from `from` (BILLING_NEXT_RATES_FROM; 'off' keeps today's rates); each value can be set alone.
+        ratesNext: String(env.BILLING_NEXT_RATES_FROM || '2026-12-11T00:00:00Z').toLowerCase() === 'off' ? null : {
+            from: Date.parse(String(env.BILLING_NEXT_RATES_FROM || '2026-12-11T00:00:00Z')),
+            priceTiers: env.BILLING_NEXT_PRICE_TIERS ? parseTiers(env.BILLING_NEXT_PRICE_TIERS) : [{ min: 0, usd_per_bit: 0.01 }],
+            subSharePct: num(env.BILLING_NEXT_SUB_SHARE_PCT, 95),
+            creatorFeePct: num(env.BILLING_NEXT_CREATOR_FEE_PCT, 5),
+            processingFeePct: num(env.BILLING_NEXT_PROCESSING_FEE_PCT, 2.9),
+            processingFeeFixedCents: int(env.BILLING_NEXT_PROCESSING_FEE_CENTS, 30),
+        },
+
         // Money rates (Live's current values are the defaults).
         rates: {
             bitsPerUsd: int(env.BILLING_BITS_PER_USD, 100),               // value rate (Live bucks_per_usd)
@@ -118,6 +131,9 @@ function loadConfig(env = process.env) {
             tierMaxCents: int(env.BILLING_TIER_MAX_CENTS, 50_000),
             maxTiers: Math.min(10, Math.max(1, int(env.BILLING_MAX_TIERS, 10))),
             subSharePct: num(env.BILLING_SUB_SHARE_PCT, 70),                // streamer share of a sub
+            creatorFeePct: num(env.BILLING_CREATOR_FEE_PCT, 0),             // what OpenVibe keeps of a tip
+            processingFeePct: num(env.BILLING_PROCESSING_FEE_PCT, 0),       // the card processor's fee, added at checkout
+            processingFeeFixedCents: int(env.BILLING_PROCESSING_FEE_CENTS, 0),
             siteRouteFeePct: num(env.BILLING_SITE_ROUTE_FEE_PCT, 10),       // PowerChat site-route fee
             subPeriodDays: int(env.BILLING_SUB_PERIOD_DAYS, 31),
             minCashoutBits: int(env.BILLING_MIN_CASHOUT_BITS, 500),

@@ -44,8 +44,9 @@ function policyData(rates, { authority = 'live' } = {}) {
             opencoins: { bought_with_money: false, withdrawable: false },
             channel_points: { bought_with_money: false, withdrawable: false },
         },
-        purchase: { min_vibes: rates.minPurchaseBits, max_vibes: rates.maxBits, tiers },
-        tips: { creator_receives_pct: 100 },
+        purchase: { min_vibes: rates.minPurchaseBits, max_vibes: rates.maxBits, tiers,
+            processing_fee: { pct: rates.processingFeePct || 0, cents: rates.processingFeeFixedCents || 0 } },
+        tips: { creator_receives_pct: 100 - (rates.creatorFeePct || 0), openvibe_keeps_pct: rates.creatorFeePct || 0 },
         subscription: {
             price_cents: subCents,
             period_days: rates.subPeriodDays,
@@ -92,6 +93,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0
 <p class="lead">What you pay, what creators receive, what OpenVibe keeps, and how cashouts and refunds work. The numbers on this page are read from the rates the ledger charges, so they are always the current ones.</p>
 <p class="meta">${esc(ledger)} Wording last changed ${esc(d.wording_date)}. Machine-readable: <a href="/policy.json">/policy.json</a>.</p>
 
+${d.next ? nextSection(d) : ''}
 <h2>Three kinds of currency</h2>
 <dl>
 <dt>Vibes</dt><dd>Bought with money and sent to creators as tips. ${usd(d.currencies.vibes.cash_value_per_100_cents)} of creator value per 100 Vibes. Only Vibes you <strong>received</strong> can be cashed out; Vibes you bought are for sending.</dd>
@@ -105,7 +107,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0
 <p>One purchase is ${num(p.min_vibes)} to ${num(p.max_vibes)} Vibes. The payment itself is handled by a payment processor under its own terms; OpenVibe never sees your card number.</p>
 
 <h2>Tips</h2>
-<p>When you send Vibes, the creator receives all of them: nothing is taken when a tip is sent. A tip paid through OpenVibe's PowerChat account for a creator without their own PowerChat is credited to the creator in full, one Vibe per cent.</p>
+<p>${d.tips.openvibe_keeps_pct ? `When you send Vibes, the creator receives <strong>${pct(d.tips.creator_receives_pct)}</strong> of them and OpenVibe keeps ${pct(d.tips.openvibe_keeps_pct)} to run the platform.` : 'When you send Vibes, the creator receives all of them: nothing is taken when a tip is sent.'} A tip paid through OpenVibe's PowerChat account for a creator without their own PowerChat is credited to the creator in full, one Vibe per cent.</p>
 
 <h2>Subscriptions</h2>
 <p>A subscription is <strong>${usd(s.price_cents)}</strong> for ${num(s.period_days)} days, unless the creator sets their own price for a tier (from ${usd(s.tier_min_price_cents)} to ${usd(s.tier_max_price_cents)}). The split below is the same at any price, and a subscription renews at the price it was bought at.</p>
@@ -130,10 +132,36 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0
 </main></body></html>`;
 }
 
+/** The announced change (the fair-fees schedule), side by side with today's numbers. */
+function nextSection(d) {
+    const n = d.next;
+    const on = new Date(n.from).toUTCString().replace(/ \d\d:\d\d:\d\d GMT$/, '');
+    const price = n.purchase.tiers.length === 1 ? usd(n.purchase.tiers[0].price_per_100_cents) : `from ${usd(Math.min(...n.purchase.tiers.map((t) => t.price_per_100_cents)))}`;
+    const today = d.purchase.tiers.map((t) => t.price_per_100_cents);
+    const fee = n.purchase.processing_fee;
+    return `<section class="card" aria-labelledby="next-h"><h2 id="next-h">Changing on ${esc(on)}: one simple rate</h2>
+<ul>
+<li><strong>100 Vibes cost ${price}</strong>, shown as 1.00 Vibes: one Vibe is one dollar of value (today you pay ${usd(Math.min(...today))} to ${usd(Math.max(...today))} per 100).</li>
+<li>The card processor's own fee is added at checkout and named there: ${fee.pct ? pct(fee.pct) : ''}${fee.pct && fee.cents ? ' + ' : ''}${fee.cents ? usd(fee.cents) : ''}${!fee.pct && !fee.cents ? 'none' : ''}. OpenVibe adds nothing on top.</li>
+<li>Creators keep <strong>${pct(n.tips.creator_receives_pct)}</strong> of tips; OpenVibe keeps ${pct(n.tips.openvibe_keeps_pct)} (today buyers pay more per Vibe instead).</li>
+<li>Creators keep <strong>${pct(n.subscription.creator_share_pct)}</strong> of a subscription (today ${pct(d.subscription.creator_share_pct)}).</li>
+<li>Cashing out stays at cost, from ${usd(n.cashout.min_cents)}. Vibes you already hold keep their value: 100 of them are 1.00.</li>
+</ul>
+<p>Twitch keeps about 29 % of Bits and half of a subscription; YouTube keeps 30 % of Super Chat; Patreon 10 %. This page shows the new numbers from the moment they apply.</p></section>`;
+}
+
 /** GET /policy (HTML) and GET /policy.json. */
-function policyRouter({ config }) {
+function policyRouter({ config, now = () => Date.now() }) {
     const r = express.Router();
-    const data = () => policyData(config.rates, { authority: config.authority });
+    // Today's rates (or the scheduled ones once their day has come), and the announced change until then.
+    const data = () => {
+        const next = config.ratesNext;
+        if (!next || !Number.isFinite(next.from)) return policyData(config.rates, { authority: config.authority });
+        const { from, ...over } = next;
+        const merged = { ...config.rates, ...over };
+        if (now() >= from) return policyData(merged, { authority: config.authority });
+        return { ...policyData(config.rates, { authority: config.authority }), next: { from: new Date(from).toISOString(), ...policyData(merged, { authority: config.authority }) } };
+    };
     r.get('/policy', (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=300');
         res.type('html').send(renderPolicy(data(), { baseUrl: config.baseUrl }));
