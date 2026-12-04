@@ -43,7 +43,9 @@ function createRates(r) {
     /** Snapshot recorded on each transaction. */
     const snapshot = (extra = {}) => ({ bits_per_usd: r.bitsPerUsd, ...(r.creatorFeePct ? { creator_fee_pct: r.creatorFeePct } : {}), ...(r.processingFeePct || r.processingFeeFixedCents ? { processing_fee_pct: r.processingFeePct, processing_fee_cents: r.processingFeeFixedCents } : {}), ...extra });
 
-    return { ...r, creatorFeePct: r.creatorFeePct || 0, processingFeePct: r.processingFeePct || 0, processingFeeFixedCents: r.processingFeeFixedCents || 0,
+    // At par (one price, a dollar per bitsPerUsd), Vibes read as dollars: 400 of them show as 4.00 (scale 2).
+    const par = r.priceTiers.length === 1 && Math.abs(r.priceTiers[0].usd_per_bit - 1 / r.bitsPerUsd) < 1e-9;
+    return { ...r, vibesScale: par && r.bitsPerUsd === 100 ? 2 : 0, creatorFeePct: r.creatorFeePct || 0, processingFeePct: r.processingFeePct || 0, processingFeeFixedCents: r.processingFeeFixedCents || 0,
         valueCents, bitsForValueCents, priceCents, bitsForPriceCents, subShareBits, siteFeeCents, processingFeeCents, creatorFeeBits, snapshot };
 }
 
