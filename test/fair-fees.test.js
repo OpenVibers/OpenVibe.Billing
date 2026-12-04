@@ -32,6 +32,10 @@ const { createSchedule } = require('../server/rates');
             assert.match(html, /100 Vibes cost \$1\.00<\/strong>, shown as 1\.00 Vibes/);
             assert.match(html, /Creators keep <strong>95%<\/strong> of tips; OpenVibe keeps 5%/);
             assert.match(html, /the creator receives all of them/, 'today\'s tip rule still stands');
+            const { offers } = require('../server/ops/wallet-checkout');
+            const o = offers(before.ctx, before.app.locals.adapters || {}).vibes;
+            assert.deepStrictEqual([o.scale, o.creator_receives_pct, o.processing_fee, o.next.from, o.next.creator_receives_pct, o.next.processing_fee, o.next.price_tiers],
+                [0, 100, { pct: 0, cents: 0 }, '2099-01-01T00:00:00.000Z', 95, { pct: 2.9, cents: 30 }, [{ min: 0, usd_per_bit: 0.01 }]], 'the wallet offer announces the change');
             const rates = await (await fetch(`${before.base}/api/v1/rates`)).json();
             assert.deepStrictEqual([rates.tips.creator_receives_pct, rates.next.from, rates.next.tips.creator_receives_pct, rates.next.subscription.streamer_share_pct], [100, '2099-01-01T00:00:00.000Z', 95, 95], 'the rates the UI shows carry the change to come');
         });
@@ -76,6 +80,12 @@ const { createSchedule } = require('../server/rates');
             const cb = await t.balances(creator.id);
             assert.deepStrictEqual([fb.credit, cb.payable], [960, 38], 'the fan gets 60 back; the creator returns 57, OpenVibe 3');
             await t.assertReconciled('after a partial refund');
+        });
+        await check('the wallet: Vibes read as dollars (scale 2), the card fee is named, nothing left to announce', async () => {
+            const { offers } = require('../server/ops/wallet-checkout');
+            const o = offers(t.ctx, t.app.locals.adapters || {}).vibes;
+            assert.deepStrictEqual([o.scale, o.processing_fee, o.creator_receives_pct, o.next], [2, { pct: 2.9, cents: 30 }, 95, undefined]);
+            assert.strictEqual(t.ctx.rates.vibesScale, 2);
         });
         await check('a subscription: the creator keeps 95 %', async () => {
             assert.strictEqual(t.ctx.rates.subShareBits(499), 474);

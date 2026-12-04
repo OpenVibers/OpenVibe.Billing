@@ -102,7 +102,7 @@ async function wallet(ctx, subject, authorization) {
         balances: {
             coins: { label: 'OpenCoins', amount: String(coins.balance), currency: 'opencoins', scale: 0,
                 purpose: 'Earned by taking part; spend on items across OpenVibe.', action: 'How to earn OpenCoins' },
-            vibes: { label: 'Vibes', amount: String(vibes), currency: 'vibes-bits', scale: 0,
+            vibes: { label: 'Vibes', amount: String(vibes), currency: 'vibes-bits', scale: ctx.rates.vibesScale,
                 purpose: 'Support creators and buy items across OpenVibe.', action: 'Buy Vibes' },
             balance: { label: 'Balance', amount: personal.available_nano_usd, currency: 'USD', scale: 9,
                 held: personal.held_nano_usd, purpose: 'Real money for AI and paid features.', action: 'Top up' },

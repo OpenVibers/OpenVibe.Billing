@@ -11,7 +11,14 @@ function offers(ctx, adapters) {
         // Each provider names the hosts its hosted checkout may use; the wallet follows a checkout_url only to one
         // of them (or to Billing itself) and refuses anything else.
         providers: Object.values(adapters).filter((a) => a.enabled && a.createCheckout).map((a) => ({ name: a.name, hosts: Array.isArray(a.checkoutHosts) ? a.checkoutHosts : [] })),
-        vibes: { minimum: ctx.rates.minPurchaseBits, maximum: ctx.rates.maxBits, price_tiers: ctx.rates.priceTiers },
+        // The card processor's fee is added to the price at checkout (rates.processingFeeCents): the wallet shows it as
+        // its own line. scale: how the amounts read (2 at par: 400 Vibes show as 4.00). next: an announced change.
+        vibes: { minimum: ctx.rates.minPurchaseBits, maximum: ctx.rates.maxBits, price_tiers: ctx.rates.priceTiers,
+            processing_fee: { pct: ctx.rates.processingFeePct, cents: ctx.rates.processingFeeFixedCents }, scale: ctx.rates.vibesScale,
+            creator_receives_pct: 100 - ctx.rates.creatorFeePct,
+            ...(ctx.rates.schedule && ctx.rates.schedule.next ? { next: { from: new Date(ctx.rates.schedule.from).toISOString(), price_tiers: ctx.rates.schedule.next.priceTiers,
+                processing_fee: { pct: ctx.rates.schedule.next.processingFeePct, cents: ctx.rates.schedule.next.processingFeeFixedCents }, creator_receives_pct: 100 - ctx.rates.schedule.next.creatorFeePct,
+                policy_url: `${ctx.config.baseUrl}/policy` } } : {}) },
         topup: { enabled: !!(ctx.config.credits.enabled && terms.enabled && terms.configured),
             amounts_cents: terms.configured ? terms.amountsCents : [], fee_bps: terms.feeBps },
     };
