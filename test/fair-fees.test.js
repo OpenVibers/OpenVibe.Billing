@@ -89,6 +89,9 @@ const { createSchedule } = require('../server/rates');
             const me = await fetch(`${t.base}/api/me/vibes`, { headers: { Authorization: `Bearer ${t.network.signUser({ subject_id: fan.id, username: 'fan' })}` } });
             assert.strictEqual(me.status, 200);
             assert.strictEqual((await me.json()).scale, 2, 'the menu\'s Vibes line reads the same scale');
+            assert.strictEqual((await t.balances(fan.id)).scale, 2, 'a service (Live) reads the scale with the balance');
+            const rates = await fetch(`${t.base}/api/v1/rates`);
+            assert.strictEqual((await rates.json()).vibes_scale, 2, 'and with the public rates');
         });
         await check('a subscription: the creator keeps 95 %', async () => {
             assert.strictEqual(t.ctx.rates.subShareBits(499), 474);

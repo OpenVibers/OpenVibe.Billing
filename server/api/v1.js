@@ -80,7 +80,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     r.get('/rates', (req, res) => {
         const rt = ctx.rates;
         res.json({
-            currency: 'vibes-bits', bits_per_usd: rt.bitsPerUsd, price_tiers: rt.priceTiers, min_purchase_bits: rt.minPurchaseBits,
+            currency: 'vibes-bits', bits_per_usd: rt.bitsPerUsd, price_tiers: rt.priceTiers, min_purchase_bits: rt.minPurchaseBits, vibes_scale: rt.vibesScale,
             // Each package's price, the card processor's fee added at checkout (named), and what the buyer pays.
             packages: [100, 500, 1000, 2500, 5000, 10000, 25000].map((bits) => { const price = rt.priceCents(bits); const fee = rt.processingFeeCents(price); return { bits, vibes: bits / 100, price_cents: price, processing_fee_cents: fee, total_cents: price + fee }; }),
             // What a creator keeps of a tip (the rest is OpenVibe's), and the processor's fee rule; the change to come, if any.
@@ -295,6 +295,8 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         return {
             subject: { type: 'user', id: subject }, currency: 'vibes-bits', credit, payable, pending_payouts: pending, promo_bits: promoBits,
             payable_value_cents: ctx.rates.valueCents(payable), bits_per_usd: ctx.rates.bitsPerUsd,
+            // scale (D13, one currency): 2 at par, when 100 bits read 1.00 Vibes; services show bits / 10^scale.
+            scale: ctx.rates.vibesScale,
         };
     }
     r.get('/balances/:subject', ...read(CAP.balance, async (req, res) => {
