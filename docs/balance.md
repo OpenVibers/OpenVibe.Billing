@@ -146,7 +146,6 @@ Both are required. With either unset or malformed, `POST /api/me/credits/topups`
 |---|---|---|
 | Stripe | hosted checkout (`checkout.session.completed`) | the shared `credits_topup` plan |
 | PayPal | hosted checkout, then capture (`PAYMENT.CAPTURE.COMPLETED`) | the shared `credits_topup` plan |
-| CCBill | hosted FlexForm (`NewSaleSuccess`) | the shared `credits_topup` plan |
 | NOWPayments | hosted invoice (`payment_status` finished/confirmed/sending) | the shared `credits_topup` plan |
 | PowerChat | a site-account tip carrying `app_ref=pccredit:<intent>` (`donation.completed`) | the shared `credits_topup` plan |
 

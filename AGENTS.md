@@ -23,7 +23,7 @@ CommonJS, **no build step**.
   `payouts_pending`, `platform_revenue`, `refunds`, `chargeback_loss`), promo allowance
   (`promo_credit` against a dedicated `promo_reserve`, never `platform_revenue`). Credit becomes
   money only by transfer; money leaves only by cashout; promo has no such path.
-- Provider webhooks (PowerChat, Stripe, PayPal, CCBill, NOWPayments) — they land here and nowhere
+- Provider webhooks (PowerChat, Stripe, PayPal, NOWPayments) — they land here and nowhere
   else; a receipt is stored before it is processed.
 - Subscriptions and entitlements, intents, cashouts, usage readings (`usage_records`), rating
   (`server/ops/rating.js`), promo windows, the freeze, reconciliation/import runs and the staff audit.

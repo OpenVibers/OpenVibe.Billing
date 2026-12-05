@@ -52,7 +52,7 @@ promo write changes both in one transaction.
   (`usage_records`), promo allowances (`promo_allowances`), the freeze, reconciliation runs, import runs and the
   staff audit log, in Billing's own PostgreSQL database (`ov_billing` on the host's data role, ADR-035;
   schema in [migrations/](migrations/))
-- provider webhooks (PowerChat, Stripe, PayPal, CCBill, NOWPayments): they land here and nowhere else
+- provider webhooks (PowerChat, Stripe, PayPal, NOWPayments): they land here and nowhere else
 - the `billing.*` events and the public billing policy page (`/policy`, every number from the rates)
 - Vibes Pay (D12): app charges, the project's `project_payable` Vibes wallet, its signed webhooks and sandbox test
   Vibes ([docs/vibes-pay.md](docs/vibes-pay.md))
@@ -254,7 +254,7 @@ Contracts service manifests name (never a wildcard), never cached, limited to 30
 | `GET /api/v1/admin/budgets?subject=`, `POST /api/v1/admin/budgets` | `billing.ledger.admin` | hard usage budgets; set `{subject, service? ('*'), period? (day \| month \| none; month), budget_bits}` for the window open now (keeps what it has spent) |
 | `GET /api/v1/admin/provider-events[?pending=1]`, `POST …/:id/reprocess` | `billing.ledger.admin` | receipts; retry an unprocessed/rejected one |
 | `POST /api/v1/admin/sweep`, `GET /api/v1/admin/import-holds` | `billing.ledger.admin` | renewal sweep now; unmapped import users |
-| `POST /webhooks/<provider>` | provider signature | `powerchat`, `stripe`, `paypal`, `ccbill` (GET too), `nowpayments` |
+| `POST /webhooks/<provider>` | provider signature | `powerchat`, `stripe`, `paypal`, `nowpayments` (CCBill was removed 12-05) |
 | `GET /metrics` | direct loopback caller | Prometheus text (openvibe-shared/metrics): HTTP golden signals, process, `release_info`, and `billing_*` gauges — freeze, authority, receipts by state, oldest pending receipt, EXTERNAL receipts, outbox backlog, cashouts, the latest reconciliation. 404 to anything a proxy relayed; nginx answers 404 on the public host |
 | `GET\|POST /internal/config[/:namespace[/history\|rollback]]`, `PUT\|DELETE …/secrets/:key` | `billing.config.manage` | owner settings (D11): namespace summaries with the schema, values, pins and `sealed`; apply a change (danger keys need `X-OV-Fresh: 1`); history and rollback. Network's AI tab is the only caller; nginx 404s `/internal/` on the public host |
 
@@ -352,7 +352,6 @@ transaction as their effect. Adjustments are not in the console; they stay on th
 | PowerChat | `POWERCHAT_WEBHOOK_SECRET` | `donation.completed` with `pcorder:` (purchase), `pcsub:` (site → share; direct → EXTERNAL entitlement), `pcdon:` (site-routed tip → payable); any other tip on a streamer's own account → EXTERNAL receipt (`billing.receipt.external` under `billing`) | `donation.refunded`, `donation.disputed`/`donation.chargeback` (event names to confirm with PowerChat) |
 | Stripe | `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` | `checkout.session.completed` (payment), every `invoice.paid` | `charge.refunded` (cumulative), `charge.dispute.funds_withdrawn` |
 | PayPal | client id + secret + `PAYPAL_WEBHOOK_ID` | `PAYMENT.CAPTURE.COMPLETED`, capture after return | `PAYMENT.CAPTURE.REFUNDED`, `…REVERSED` |
-| CCBill | `CCBILL_WEBHOOK_SECRET` | `NewSaleSuccess` (reported price required) | `Refund`, `Void`, `Chargeback` |
 | NOWPayments | `NOWPAYMENTS_IPN_SECRET` | `finished`/`confirmed`/`sending` | `refunded` |
 
 Only PowerChat is expected to be enabled in production. A reversal of a purchase claws back the
@@ -456,7 +455,7 @@ Reporting a vulnerability: [SECURITY.md](SECURITY.md). The rules the code keeps:
 - **Webhooks.** Each provider's signature is verified before anything is read; a disabled provider
   answers 404. A buyer-editable reference on a tip to a creator's own account moves no money
   (`test/security.test.js`).
-- **Secrets.** Provider secrets (`POWERCHAT_WEBHOOK_SECRET`, `STRIPE_*`, `PAYPAL_*`, `CCBILL_*`,
+- **Secrets.** Provider secrets (`POWERCHAT_WEBHOOK_SECRET`, `STRIPE_*`, `PAYPAL_*`,
   `NOWPAYMENTS_*`), `OV_OAUTH_CLIENT_SECRET` and `BILLING_SESSION_SECRET` live in
   `/etc/openvibe/billing.env` (0600), by name only. `/metrics` answers direct loopback callers only.
 - **Egress.** Billing calls Network, Events and the enabled providers' APIs only.
