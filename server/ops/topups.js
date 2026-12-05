@@ -12,7 +12,7 @@
  * arrives while the feature is off/unconfigured is recorded for review and moves no money.
  *
  * Every adapter maps its own verified delivery to the one `credits_topup` plan (providers/index.js applyPlan), so a
- * PowerChat tip, a Stripe checkout, a PayPal capture, a CCBill sale and a NOWPayments payment all settle through
+ * PowerChat tip, a Stripe checkout, a PayPal capture and a NOWPayments payment all settle through
  * settle() below. No adapter carries Balance logic beyond that mapping.
  *
  * Journal on a paid top-up (nano-usd, all balanced):

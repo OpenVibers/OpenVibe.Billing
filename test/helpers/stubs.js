@@ -253,7 +253,7 @@ async function startEvents() {
     return { url, batches, tokens, close: () => new Promise((r) => server.close(r)) };
 }
 
-/** PayPal/CCBill/NOWPayments test API: token, signature verification, checkout/capture and an invoice. */
+/** PayPal/NOWPayments test API: token, signature verification, checkout/capture and an invoice. */
 async function startProviderStub() {
     const calls = [];
     const server = http.createServer(async (req, res) => {

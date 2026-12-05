@@ -16,7 +16,7 @@ const money = require('../money/reasons');
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
-const PROVIDERS = { stripe: 'Stripe', paypal: 'PayPal', ccbill: 'CCBill', nowpayments: 'NOWPayments', powerchat: 'PowerChat' };
+const PROVIDERS = { stripe: 'Stripe', paypal: 'PayPal', nowpayments: 'NOWPayments', powerchat: 'PowerChat' };
 const APP_NAME_MAX = 80;
 
 function parseJson(v) {

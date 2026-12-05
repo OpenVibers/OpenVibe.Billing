@@ -36,7 +36,6 @@ const external = require('../ops/external');
 const { createPowerchat } = require('./powerchat');
 const { createStripe } = require('./stripe');
 const { createPaypal } = require('./paypal');
-const { createCcbill } = require('./ccbill');
 const { createNowpayments } = require('./nowpayments');
 const { createCheckoutAdapter } = require('./checkout');
 
@@ -46,7 +45,6 @@ function createAdapters(config, deps = {}) {
         powerchat: createPowerchat(p.powerchat, deps),
         stripe: createStripe(p.stripe, deps),
         paypal: createPaypal(p.paypal, deps),
-        ccbill: createCcbill(p.ccbill, deps),
         nowpayments: createNowpayments(p.nowpayments, deps),
     };
 }
