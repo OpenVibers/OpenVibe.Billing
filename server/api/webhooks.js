@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Provider webhooks: POST /webhooks/<provider> (CCBill also sends GET).
+ * Provider webhooks: POST /webhooks/<provider>.
  *
  *   404 billing.provider_disabled  the adapter has no secrets configured (nothing is stored)
  *   401 webhook.unverified         signature/secret check failed (nothing is stored)
@@ -25,7 +25,7 @@ function webhooksRouter({ ctx, adapters }) {
         const adapter = adapters[req.params.provider];
         if (!adapter) return http.sendProblem(res, 404, 'billing.unknown_provider', { ctx: req.ov });
         if (!adapter.enabled) return http.sendProblem(res, 404, 'billing.provider_disabled', { detail: `${adapter.name} is not enabled on Billing`, ctx: req.ov });
-        if (req.method !== 'POST' && adapter.name !== 'ccbill') return http.sendProblem(res, 405, 'webhook.method', { ctx: req.ov });
+        if (req.method !== 'POST') return http.sendProblem(res, 405, 'webhook.method', { ctx: req.ov });
         req.rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         try {
             const v = await adapter.verify(req);

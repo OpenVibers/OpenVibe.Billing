@@ -1,6 +1,6 @@
 'use strict';
 /**
- * The ported PayPal, CCBill and NOWPayments adapters (all OFF in production), enabled here against
+ * The ported PayPal and NOWPayments adapters (all OFF in production), enabled here against
  * a stub provider API: verification, settlement exactly once, and refunds/chargebacks as reversals.
  */
 const assert = require('assert');
@@ -14,35 +14,22 @@ const { sortObject } = require('../server/providers/nowpayments');
     const t = await boot({
         env: {
             PAYPAL_CLIENT_ID: 'pp', PAYPAL_CLIENT_SECRET: 'pps', PAYPAL_WEBHOOK_ID: 'WH-1', PAYPAL_API_BASE: stub.url,
-            CCBILL_WEBHOOK_SECRET: 'cc-secret', CCBILL_FLEXFORM_ID: 'ff1', CCBILL_CLIENT_ACCOUNT: '900000', CCBILL_SUBACCOUNT: '0000', CCBILL_SALT: 'salt',
             NOWPAYMENTS_IPN_SECRET: 'np-secret', NOWPAYMENTS_API_KEY: 'np-key', NOWPAYMENTS_API_BASE: stub.url,
         },
     });
     const buyer = t.user(61);
-    console.log('providers (PayPal, CCBill, NOWPayments)');
+    console.log('providers (PayPal, NOWPayments)');
     const intent = async (provider, bits = 1000) => {
         const r = await t.call('POST', '/api/v1/intents', { body: { provider, kind: 'purchase', subject: buyer, bits } });
         assert.strictEqual(r.status, 201, r.text);
         return r.json;
     };
 
-    await check('CCBill: shared secret, sale settles once with the reported price, chargeback reverses it', async () => {
-        const { intent: i, checkout_url: url } = await intent('ccbill');
-        assert.ok(url.includes(`X-intent=${i.id}`) && url.includes('initialPrice=13.00'));
-        const post = (qs, body) => fetch(`${t.base}/webhooks/ccbill?${qs}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }).then(async (r) => ({ status: r.status, json: await r.json() }));
-        assert.strictEqual((await post('secret=nope&eventType=NewSaleSuccess', { transactionId: 'T1', 'X-intent': i.id, billedInitialPrice: '13.00' })).status, 401);
-        const noPrice = await post('secret=cc-secret&eventType=NewSaleSuccess', { transactionId: 'T0', 'X-intent': i.id });
-        assert.strictEqual(noPrice.json.result.review, true);
-        const ok = await post('secret=cc-secret&eventType=NewSaleSuccess', { transactionId: 'T1', 'X-intent': i.id, billedInitialPrice: '13.00' });
-        assert.strictEqual(ok.json.result.effect, 'settled', JSON.stringify(ok.json));
-        assert.strictEqual((await t.db.prepare("SELECT payload FROM provider_events WHERE provider = 'ccbill' AND provider_event_id = 'NewSaleSuccess:T1'").get()).payload.includes('cc-secret'), false, 'the secret is never stored');
-        const again = await post('secret=cc-secret&eventType=NewSaleSuccess', { transactionId: 'T1', 'X-intent': i.id, billedInitialPrice: '13.00' });
-        assert.strictEqual(again.json.duplicate, true);
-        assert.strictEqual((await t.balances(buyer.id)).credit, 1000);
-        const cb = await post('secret=cc-secret&eventType=Chargeback', { transactionId: 'T1', amount: '13.00' });
-        assert.strictEqual(cb.json.result.effect, 'settled', JSON.stringify(cb.json));
-        assert.strictEqual((await t.balances(buyer.id)).credit, 0);
-        await t.assertReconciled('after ccbill');
+    await check('CCBill is gone (owner, 12-05): an intent for it is refused and its webhook path answers 404', async () => {
+        const r = await t.call('POST', '/api/v1/intents', { body: { provider: 'ccbill', kind: 'purchase', subject: buyer, bits: 1000 } });
+        assert.ok(r.status >= 400 && r.status < 500, `intent for ccbill: ${r.status}`);
+        const w = await fetch(`${t.base}/webhooks/ccbill`, { method: 'POST', body: 'x' });
+        assert.ok(w.status === 404 || w.status === 400, `webhook: ${w.status}`);
     });
 
     await check('NOWPayments: HMAC-SHA512 IPN, several statuses settle one payment once, refunded reverses', async () => {

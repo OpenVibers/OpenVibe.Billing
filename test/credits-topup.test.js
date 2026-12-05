@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Credits top-up (D9): a person pays USD through Billing's multi-purpose provider pipeline (PowerChat, Stripe,
- * PayPal, CCBill, NOWPayments) and the one shared credits_topup plan credits their (subject, project_id) usd_credit
+ * PayPal, NOWPayments) and the one shared credits_topup plan credits their (subject, project_id) usd_credit
  * account at nano-USD precision. The fee the owner set goes to platform_revenue, replay credits once, and a refund
  * after partial spend leaves the balance at 0 with the spent part recorded as a debt. Everything is behind
  * BILLING_CREDITS_TOPUP; the terms come only from topupTerms(ctx), and nothing is configured by default.

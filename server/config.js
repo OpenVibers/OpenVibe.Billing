@@ -166,13 +166,6 @@ function loadConfig(env = process.env) {
                 webhookId: env.PAYPAL_WEBHOOK_ID || '',
                 apiBase: trim(env.PAYPAL_API_BASE || (env.PAYPAL_MODE === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com')),
             },
-            ccbill: {
-                webhookSecret: env.CCBILL_WEBHOOK_SECRET || '',
-                clientAccount: env.CCBILL_CLIENT_ACCOUNT || '',
-                subAccount: env.CCBILL_SUBACCOUNT || '',
-                flexformId: env.CCBILL_FLEXFORM_ID || '',
-                salt: env.CCBILL_SALT || '',
-            },
             nowpayments: {
                 apiKey: env.NOWPAYMENTS_API_KEY || '',
                 ipnSecret: env.NOWPAYMENTS_IPN_SECRET || '',

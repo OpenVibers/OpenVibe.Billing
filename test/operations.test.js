@@ -16,7 +16,7 @@ const { boot, fund, check, done } = require('./helpers/app');
         const h = await t.call('GET', '/api/health', { token: null });
         assert.strictEqual(h.status, 200);
         assert.strictEqual(h.json.frozen, false);
-        assert.deepStrictEqual(h.json.providers, { powerchat: true, stripe: false, paypal: false, ccbill: false, nowpayments: false });
+        assert.deepStrictEqual(h.json.providers, { powerchat: true, stripe: false, paypal: false, nowpayments: false });
         const r = await t.call('GET', '/api/v1/rates', { token: null });
         assert.strictEqual(r.json.packages.find((p) => p.bits === 1000).price_cents, 1300);
         const ready = await t.call('GET', '/api/ready', { token: null });
