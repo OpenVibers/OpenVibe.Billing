@@ -350,7 +350,7 @@ const KEY_DETAILS = {
     'paypal.webhook_id': {
         unlocks: 'Lets Billing believe only the notices PayPal really sent about a payment.',
         getItAt: 'https://developer.paypal.com/dashboard/webhooks/',
-        getItHow: 'Open the Webhooks tab of your app, add a webhook for https://billing.openvibe.network/checkout/webhooks/paypal, and copy its id.',
+        getItHow: 'Open the Webhooks tab of your app, add a webhook for https://billing.openvibe.network/webhooks/paypal (the route that settles payments; PAYMENT.CAPTURE.COMPLETED, .REFUNDED and .REVERSED), and copy its id.',
     },
     'paypal.live': {
         unlocks: 'On: PayPal is asked in live mode, so real money can move. Off: only the sandbox is used.',
