@@ -16,7 +16,7 @@ const { boot, check, done } = require('./helpers/app');
 
     await check('adapters are enabled only by their secrets', async () => {
         const h = await t.call('GET', '/api/health', { token: null });
-        assert.deepStrictEqual(h.json.providers, { powerchat: true, stripe: true, paypal: false, nowpayments: false });
+        assert.deepStrictEqual(h.json.providers, { powerchat: true, stripe: true, paypal: false, nowpayments: false, square: false });
         const r = await t.call('POST', '/api/v1/intents', { body: { provider: 'paypal', kind: 'purchase', subject: buyer, bits: 1000 } });
         assert.strictEqual(r.status, 409);
         assert.strictEqual(r.json.code, 'billing.provider_disabled');

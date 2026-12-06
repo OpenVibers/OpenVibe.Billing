@@ -38,6 +38,7 @@ const { createStripe } = require('./stripe');
 const { createPaypal } = require('./paypal');
 const { createNowpayments } = require('./nowpayments');
 const { createCheckoutAdapter } = require('./checkout');
+const { createSquare } = require('./square');
 
 function createAdapters(config, deps = {}) {
     const p = config.providers;
@@ -46,6 +47,8 @@ function createAdapters(config, deps = {}) {
         stripe: createStripe(p.stripe, deps),
         paypal: createPaypal(p.paypal, deps),
         nowpayments: createNowpayments(p.nowpayments, deps),
+        // Square takes the money at its hosted checkout (its keys live in the vault: config.providers.checkout.square).
+        square: createSquare(p.checkout && p.checkout.square, deps),
     };
 }
 

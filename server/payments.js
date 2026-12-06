@@ -196,7 +196,7 @@ const SQUARE = {
     // The endpoint is ready once the key the provider signs its notices with is set.
     webhookReady: (cfg) => !!cfg.signature_key,
     requiredFor: 'Square payments',
-    unlocks: 'Takes Square at checkout once switched on. Until the checkout adapter lands, no checkout uses it.',
+    unlocks: 'Takes Square at checkout (a Square payment link) once "Take real Square payments" is on; the sandbox offers no checkout.',
     getItAt: 'https://developer.squareup.com/apps',
     getItHow: 'Open your application, then Credentials, and copy the Access token. The signature key is on the same page under Webhooks.',
     keys: [
@@ -225,7 +225,10 @@ const SQUARE = {
     },
     parse(req) {
         const event = JSON.parse(req.rawBody.toString('utf8'));
-        return { eventId: event.id ? String(event.id) : null, type: String(event.type || 'unknown'), payload: event };
+        // Square names a notice by event_id (2026-12-06: event.id is not in its notices, so every real one was refused as
+        // having no event id)
+        const id = event.event_id || event.id;
+        return { eventId: id ? String(id) : null, type: String(event.type || 'unknown'), payload: event };
     },
 };
 

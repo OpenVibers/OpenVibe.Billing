@@ -17,7 +17,7 @@ const { http } = require('openvibe-contracts');
 const providers = require('../providers');
 const { iso } = require('../ledger');
 
-function checkoutWebhooksRouter({ ctx, adapters }) {
+function checkoutWebhooksRouter({ ctx, adapters, settlers = {} }) {
     const r = express.Router();
     // The raw body is kept for the signature check: the providers sign the bytes they sent.
     const raw = express.raw({ type: () => true, limit: '1mb' });
@@ -37,6 +37,13 @@ function checkoutWebhooksRouter({ ctx, adapters }) {
             try { parsed = adapter.parse(req); } catch { return http.sendProblem(res, 400, 'webhook.malformed', { detail: 'unparseable payload', ctx: req.ov }); }
             if (!parsed.eventId) return http.sendProblem(res, 400, 'webhook.malformed', { detail: 'no event id', ctx: req.ov });
             const { row, duplicate } = await providers.store(ctx, adapter.name, parsed);
+            // A provider whose checkout takes the money (Square, 2026-12-06) settles the notice the way every other
+            // provider does: locked, once per event, applied to the ledger (providers/index.js process).
+            const settler = settlers[adapter.name];
+            if (settler && settler.createCheckout) {
+                const done = await providers.process(ctx, settlers, row);
+                return res.status(200).json({ received: true, duplicate, event: row.id, result: done && done.result });
+            }
             // The notice is recorded and nothing else: no receipt, no transaction, no money.
             const result = await adapter.interpret(ctx, parsed.payload, row);
             await ctx.db.prepare('UPDATE provider_events SET processed_at = ?, result = ? WHERE id = ?')
