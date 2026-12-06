@@ -137,7 +137,7 @@ async function createApp(opts = {}) {
     // Owner settings (D11): Network's service token, capability billing.config.manage. Before every public route.
     app.use(internalConfigRouter({ ctx, auth }));
     app.use('/webhooks', webhooksRouter({ ctx, adapters }));
-    app.use('/checkout/webhooks', checkoutWebhooksRouter({ ctx, adapters: checkoutAdapters }));
+    app.use('/checkout/webhooks', checkoutWebhooksRouter({ ctx, adapters: checkoutAdapters, settlers: adapters }));
     // Account export and deletion (ADR-033, server/account-data.js): OpenVibe.Events delivers network.account.* to
     // 127.0.0.1:4600 directly (the consumer refuses anything that came through a proxy; nginx 404s /internal/ too), and
     // the parts and confirmations go to Network with Billing's own token. A test injects a stand-in through opts.accountSend.
