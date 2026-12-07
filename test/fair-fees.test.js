@@ -46,13 +46,31 @@ const { createSchedule } = require('../server/rates');
     try {
         const fan = t.user(9101, 'fan');
         const creator = t.user(9102, 'creator');
-        await check('a purchase: 1,000 Vibes cost $10.00, and the card fee ($0.59) is added and named', async () => {
+        await check('with PayPal the fan pays PayPal\'s own fee, the total rounded up to 5 cents (the owner, 12-07)', async () => {
+            // 3.49 % + $0.49: $1 → $1.5249 → $1.55, $5 → $5.6645 → $5.70, $10 → $10.839 → $10.85, $20 → $21.188 → $21.20
+            // The price is set when the intent is made (the route then asks PayPal for an order, not called here)
+            const intents = require('../server/ops/intents');
+            const got = [];
+            for (const bits of [100, 500, 1000, 2000]) {
+                const i = await intents.create(t.ctx, { provider: 'paypal', kind: 'purchase', subject: fan, bits });
+                got.push([i.amount_cents, i.fee_cents]);
+            }
+            assert.deepStrictEqual(got, [[155, 55], [570, 70], [1085, 85], [2120, 120]]);
+            const card = await t.call('POST', '/api/v1/intents', { body: { provider: 'powerchat', kind: 'purchase', subject: fan, bits: 500 } });
+            assert.strictEqual((card.json.intent || card.json).fee_cents, 45, 'a card keeps the card fee (2.9 % + $0.30, no rounding)');
+            const rates = await (await fetch(`${t.base}/api/v1/rates`)).json();
+            assert.deepStrictEqual(rates.paypal_fee, { pct: 3.49, cents: 49, total_rounded_up_to_cents: 5 });
+            const html = await (await fetch(`${t.base}/policy`)).text();
+            assert.match(html, /Paying with PayPal costs more, so PayPal's own fee is added instead: 3\.49% \+ \$0\.49, with the total rounded up to the next 5¢/);
+            assert.match(html, /those few cents stay with OpenVibe/);
+        });
+                await check('a purchase: 1,000 Vibes cost $10.00, and the card fee ($0.59) is added and named', async () => {
             const r = await t.call('POST', '/api/v1/intents', { body: { provider: 'powerchat', kind: 'purchase', subject: fan, bits: 1000 } });
             assert.strictEqual(r.status, 201, r.text);
             const i = r.json.intent || r.json;
             assert.deepStrictEqual([i.amount_cents, i.fee_cents, i.bits], [1059, 59, 1000]);
             const rates = await (await fetch(`${t.base}/api/v1/rates`)).json();
-            assert.deepStrictEqual(rates.packages.find((p) => p.bits === 1000), { bits: 1000, vibes: 10, price_cents: 1000, processing_fee_cents: 59, total_cents: 1059 });
+            assert.deepStrictEqual(rates.packages.find((p) => p.bits === 1000), { bits: 1000, vibes: 10, price_cents: 1000, processing_fee_cents: 59, total_cents: 1059, paypal_fee_cents: 85, paypal_total_cents: 1085 });
             assert.deepStrictEqual([rates.tips.creator_receives_pct, rates.processing_fee], [95, { pct: 2.9, cents: 30 }]);
             assert.ok(!rates.next);
             const j = await (await fetch(`${t.base}/policy.json`)).json();

@@ -82,10 +82,12 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         res.json({
             currency: 'vibes-bits', bits_per_usd: rt.bitsPerUsd, price_tiers: rt.priceTiers, min_purchase_bits: rt.minPurchaseBits, vibes_scale: rt.vibesScale,
             // Each package's price, the card processor's fee added at checkout (named), and what the buyer pays.
-            packages: [100, 500, 1000, 2500, 5000, 10000, 25000].map((bits) => { const price = rt.priceCents(bits); const fee = rt.processingFeeCents(price); return { bits, vibes: bits / 100, price_cents: price, processing_fee_cents: fee, total_cents: price + fee }; }),
+            packages: [100, 500, 1000, 2500, 5000, 10000, 25000].map((bits) => { const price = rt.priceCents(bits); const fee = rt.processingFeeCents(price); const pp = rt.processingFeeCents(price, 'paypal');
+                return { bits, vibes: bits / 100, price_cents: price, processing_fee_cents: fee, total_cents: price + fee, ...(pp !== fee ? { paypal_fee_cents: pp, paypal_total_cents: price + pp } : {}) }; }),
             // What a creator keeps of a tip (the rest is OpenVibe's), and the processor's fee rule; the change to come, if any.
             tips: { creator_receives_pct: 100 - rt.creatorFeePct, openvibe_keeps_pct: rt.creatorFeePct },
             processing_fee: { pct: rt.processingFeePct, cents: rt.processingFeeFixedCents },
+            ...(rt.paypalFeePct || rt.paypalFeeFixedCents ? { paypal_fee: { pct: rt.paypalFeePct, cents: rt.paypalFeeFixedCents, total_rounded_up_to_cents: rt.paypalRoundCents } } : {}),
             ...(rt.schedule && rt.schedule.next ? { next: { from: new Date(rt.schedule.from).toISOString(), price_tiers: rt.schedule.next.priceTiers, tips: { creator_receives_pct: 100 - rt.schedule.next.creatorFeePct }, subscription: { streamer_share_pct: rt.schedule.next.subSharePct }, processing_fee: { pct: rt.schedule.next.processingFeePct, cents: rt.schedule.next.processingFeeFixedCents } } } : {}),
             subscription: {
                 price_cents: rt.subPriceCents, streamer_share_pct: rt.subSharePct, site_route_fee_pct: rt.siteRouteFeePct, period_days: rt.subPeriodDays,

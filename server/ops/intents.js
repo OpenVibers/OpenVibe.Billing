@@ -57,7 +57,7 @@ async function create(ctx, input) {
         if (row.bits < rates.minPurchaseBits) fail(422, 'billing.amount_too_small', `the minimum purchase is ${rates.minPurchaseBits} bits`);
         // The price of the Vibes, and the card processor's own fee on top of it, named (fair-fees schedule).
         const price = rates.priceCents(row.bits);
-        row.fee_cents = rates.processingFeeCents(price);
+        row.fee_cents = rates.processingFeeCents(price, provider);   // PayPal's own fee when it is the provider (12-07)
         row.amount_cents = price + row.fee_cents;
     } else if (kind === 'subscription') {
         row.streamer_subject = userSubject(input.streamer, 'streamer');

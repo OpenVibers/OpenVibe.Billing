@@ -116,6 +116,11 @@ function loadConfig(env = process.env) {
             creatorFeePct: num(env.BILLING_NEXT_CREATOR_FEE_PCT, 5),
             processingFeePct: num(env.BILLING_NEXT_PROCESSING_FEE_PCT, 2.9),
             processingFeeFixedCents: int(env.BILLING_NEXT_PROCESSING_FEE_CENTS, 30),
+            // PayPal costs more than a card (the owner, 12-07: "the fan pays PayPal's real fee … keep a tiny tiny amount
+            // more … numbers that look decent"): its own US checkout fee, and the fan's total rounded up to 5 cents.
+            paypalFeePct: num(env.BILLING_NEXT_PAYPAL_FEE_PCT, 3.49),
+            paypalFeeFixedCents: int(env.BILLING_NEXT_PAYPAL_FEE_CENTS, 49),
+            paypalRoundCents: int(env.BILLING_NEXT_PAYPAL_ROUND_CENTS, 5),
         },
 
         // Money rates (Live's current values are the defaults).
@@ -134,6 +139,9 @@ function loadConfig(env = process.env) {
             creatorFeePct: num(env.BILLING_CREATOR_FEE_PCT, 0),             // what OpenVibe keeps of a tip
             processingFeePct: num(env.BILLING_PROCESSING_FEE_PCT, 0),       // the card processor's fee, added at checkout
             processingFeeFixedCents: int(env.BILLING_PROCESSING_FEE_CENTS, 0),
+            paypalFeePct: num(env.BILLING_PAYPAL_FEE_PCT, 0),              // PayPal's own fee, when it differs from a card's
+            paypalFeeFixedCents: int(env.BILLING_PAYPAL_FEE_CENTS, 0),
+            paypalRoundCents: int(env.BILLING_PAYPAL_ROUND_CENTS, 1),       // the fan's PayPal total rounded up to this step
             siteRouteFeePct: num(env.BILLING_SITE_ROUTE_FEE_PCT, 10),       // PowerChat site-route fee
             subPeriodDays: int(env.BILLING_SUB_PERIOD_DAYS, 31),
             minCashoutBits: int(env.BILLING_MIN_CASHOUT_BITS, 500),

@@ -45,7 +45,8 @@ function policyData(rates, { authority = 'live' } = {}) {
             channel_points: { bought_with_money: false, withdrawable: false },
         },
         purchase: { min_vibes: rates.minPurchaseBits, max_vibes: rates.maxBits, tiers,
-            processing_fee: { pct: rates.processingFeePct || 0, cents: rates.processingFeeFixedCents || 0 } },
+            processing_fee: { pct: rates.processingFeePct || 0, cents: rates.processingFeeFixedCents || 0 },
+            ...(rates.paypalFeePct || rates.paypalFeeFixedCents ? { paypal_fee: { pct: rates.paypalFeePct, cents: rates.paypalFeeFixedCents, total_rounded_up_to_cents: rates.paypalRoundCents || 1 } } : {}) },
         tips: { creator_receives_pct: 100 - (rates.creatorFeePct || 0), openvibe_keeps_pct: rates.creatorFeePct || 0 },
         subscription: {
             price_cents: subCents,
@@ -105,6 +106,8 @@ ${d.next ? nextSection(d) : ''}
 <p>Bigger purchases cost less per Vibe. A creator always receives the same value per Vibe; the difference between the price and that value is what OpenVibe keeps to run the platform and pay payment processing.</p>
 <div class="card scroll" tabindex="0" role="region" aria-label="Vibes price tiers"><table><thead><tr><th scope="col">Vibes in one purchase</th><th scope="col">You pay per 100</th><th scope="col">Creator receives per 100</th><th scope="col">OpenVibe keeps</th></tr></thead><tbody>${tierRows}</tbody></table></div>
 <p>One purchase is ${num(p.min_vibes)} to ${num(p.max_vibes)} Vibes. The payment itself is handled by a payment processor under its own terms; OpenVibe never sees your card number.</p>
+${p.processing_fee && (p.processing_fee.pct || p.processing_fee.cents) ? `<p>The card processor's own fee is added at checkout and named there: ${p.processing_fee.pct ? pct(p.processing_fee.pct) : ''}${p.processing_fee.pct && p.processing_fee.cents ? ' + ' : ''}${p.processing_fee.cents ? usd(p.processing_fee.cents) : ''}. OpenVibe adds nothing on top.</p>` : ''}
+${p.paypal_fee ? `<p>Paying with PayPal costs more, so PayPal's own fee is added instead: ${+Number(p.paypal_fee.pct).toFixed(2)}% + ${usd(p.paypal_fee.cents)}, with the total rounded up to the next ${p.paypal_fee.total_rounded_up_to_cents}¢ so it reads cleanly (those few cents stay with OpenVibe). A card stays the cheaper way to pay.</p>` : ''}
 
 <h2>Tips</h2>
 <p>${d.tips.openvibe_keeps_pct ? `When you send Vibes, the creator receives <strong>${pct(d.tips.creator_receives_pct)}</strong> of them and OpenVibe keeps ${pct(d.tips.openvibe_keeps_pct)} to run the platform.` : 'When you send Vibes, the creator receives all of them: nothing is taken when a tip is sent.'} A tip paid through OpenVibe's PowerChat account for a creator without their own PowerChat is credited to the creator in full, one Vibe per cent.</p>
@@ -143,6 +146,7 @@ function nextSection(d) {
 <ul>
 <li><strong>100 Vibes cost ${price}</strong>, shown as 1.00 Vibes: one Vibe is one dollar of value (today you pay ${usd(Math.min(...today))} to ${usd(Math.max(...today))} per 100).</li>
 <li>The card processor's own fee is added at checkout and named there: ${fee.pct ? pct(fee.pct) : ''}${fee.pct && fee.cents ? ' + ' : ''}${fee.cents ? usd(fee.cents) : ''}${!fee.pct && !fee.cents ? 'none' : ''}. OpenVibe adds nothing on top.</li>
+${n.purchase.paypal_fee ? `<li>Paying with PayPal costs more, so PayPal's own fee is added instead: ${+Number(n.purchase.paypal_fee.pct).toFixed(2)}% + ${usd(n.purchase.paypal_fee.cents)}, with the total rounded up to the next ${n.purchase.paypal_fee.total_rounded_up_to_cents}¢ so it reads cleanly (those few cents stay with OpenVibe). A card stays the cheaper way to pay.</li>` : ''}
 <li>Creators keep <strong>${pct(n.tips.creator_receives_pct)}</strong> of tips; OpenVibe keeps ${pct(n.tips.openvibe_keeps_pct)} (today buyers pay more per Vibe instead).</li>
 <li>Creators keep <strong>${pct(n.subscription.creator_share_pct)}</strong> of a subscription (today ${pct(d.subscription.creator_share_pct)}).</li>
 <li>Cashing out stays at cost, from ${usd(n.cashout.min_cents)}. Vibes you already hold keep their value: 100 of them are 1.00.</li>
