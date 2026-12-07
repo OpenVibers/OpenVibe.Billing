@@ -165,7 +165,9 @@ function consoleRouter({ ctx, adapters, keys, fetchImpl = globalThis.fetch }) {
         const site = req.headers['sec-fetch-site'];
         if (site && site !== 'same-origin' && site !== 'none') return false;
         const origin = req.headers.origin;
-        if (origin && origin !== baseOrigin) return false;
+        // These pages are sent with Referrer-Policy: no-referrer, and a browser then posts their forms with `Origin: null`: every form was refused
+        // (2026-12-06). Sec-Fetch-Site is set by the browser itself and says same-origin; a page elsewhere cannot. The token is still needed.
+        if (origin && origin !== baseOrigin && !(origin === 'null' && site === 'same-origin')) return false;
         return sameString((req.body || {})._csrf, req.staff.csrf);
     }
     const wrap = (fn) => (req, res, next) => Promise.resolve().then(async () => await fn(req, res, next)).catch(async (e) => {

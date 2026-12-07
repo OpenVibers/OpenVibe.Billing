@@ -214,6 +214,12 @@ const DAY = 86_400_000;
         assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: 'x'.repeat(43) })).status, 403);
         assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: csrf }, { Origin: 'https://evil.example' })).status, 403);
         assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: csrf }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+        // A browser posts these pages' forms with `Origin: null` (Referrer-Policy: no-referrer). That alone proves nothing; with Sec-Fetch-Site: same-origin
+        // it is our own form (noRef below).
+        const own = { Origin: 'null', 'Sec-Fetch-Site': 'same-origin' };
+        assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: csrf }, { Origin: 'null' })).status, 403);
+        assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: csrf }, { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+        assert.strictEqual((await post(`/cashouts/${co1}/approve`, s, { ...form, _csrf: 'x'.repeat(43) }, own)).status, 403, 'the token is still needed');
         assert.strictEqual((await post('/freeze', s, { on: '1', reason: 'csrf test' })).status, 403);
         assert.strictEqual((await post('/auth/logout', s, {})).status, 403);
         assert.strictEqual((await t.db.prepare('SELECT status FROM cashouts WHERE id = ?').get(co1)).status, 'requested');
@@ -227,7 +233,8 @@ const DAY = 86_400_000;
         const csrf = csrfOf(page);
         const key = keyOf(page, `/cashouts/${co1}/approve`);
         assert.ok(page.text.includes('in escrow'), 'shown as in escrow');
-        const noRef = await post(`/cashouts/${co1}/approve`, s, { _csrf: csrf, action_key: key, payout_reference: '  ', payout_provider: 'paypal', confirm: 'yes' });
+        // posted the way a browser posts it from this page: it gets past the form check to the missing reference
+        const noRef = await post(`/cashouts/${co1}/approve`, s, { _csrf: csrf, action_key: key, payout_reference: '  ', payout_provider: 'paypal', confirm: 'yes' }, { Origin: 'null', 'Sec-Fetch-Site': 'same-origin' });
         assert.strictEqual(noRef.status, 422);
         assert.ok(noRef.text.includes('billing.payout_reference_required'));
         const noConfirm = await post(`/cashouts/${co1}/approve`, s, { _csrf: csrf, action_key: key, payout_reference: 'PP-1', payout_provider: 'paypal' });
