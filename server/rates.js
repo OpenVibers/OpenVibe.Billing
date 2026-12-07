@@ -32,7 +32,16 @@ function createRates(r) {
     }
 
     /** The card processor's fee on a purchase of `cents`, added at checkout and named there (0 when none is set). */
-    const processingFeeCents = (cents) => (cents > 0 && (r.processingFeePct > 0 || r.processingFeeFixedCents > 0) ? Math.round((cents * (r.processingFeePct || 0)) / 100 + (r.processingFeeFixedCents || 0)) : 0);
+    const cardFeeCents = (cents) => (cents > 0 && (r.processingFeePct > 0 || r.processingFeeFixedCents > 0) ? Math.round((cents * (r.processingFeePct || 0)) / 100 + (r.processingFeeFixedCents || 0)) : 0);
+    /** PayPal's own fee when one is set (it costs more than a card), the fan's total rounded UP to paypalRoundCents. */
+    const paypalFeeCents = (cents) => {
+        if (!(cents > 0) || !(r.paypalFeePct > 0 || r.paypalFeeFixedCents > 0)) return cardFeeCents(cents);
+        const raw = (cents * (r.paypalFeePct || 0)) / 100 + (r.paypalFeeFixedCents || 0);
+        const step = Math.max(1, Math.round(r.paypalRoundCents || 1));
+        return Math.ceil((cents + raw - 1e-9) / step) * step - cents;
+    };
+    /** The processor's fee on a purchase of `cents` through `provider` (a card's by default), added at checkout. */
+    const processingFeeCents = (cents, provider) => (String(provider || '').toLowerCase() === 'paypal' ? paypalFeeCents(cents) : cardFeeCents(cents));
     /** What OpenVibe keeps of a tip of `bits` (rounded; never the whole tip). */
     const creatorFeeBits = (bits) => (r.creatorFeePct > 0 ? Math.min(Math.max(0, bits - 1), Math.round((bits * r.creatorFeePct) / 100)) : 0);
 
@@ -46,6 +55,7 @@ function createRates(r) {
     // At par (one price, a dollar per bitsPerUsd), Vibes read as dollars: 400 of them show as 4.00 (scale 2).
     const par = r.priceTiers.length === 1 && Math.abs(r.priceTiers[0].usd_per_bit - 1 / r.bitsPerUsd) < 1e-9;
     return { ...r, vibesScale: par && r.bitsPerUsd === 100 ? 2 : 0, creatorFeePct: r.creatorFeePct || 0, processingFeePct: r.processingFeePct || 0, processingFeeFixedCents: r.processingFeeFixedCents || 0,
+        paypalFeePct: r.paypalFeePct || 0, paypalFeeFixedCents: r.paypalFeeFixedCents || 0, paypalRoundCents: r.paypalRoundCents || 1, paypalFeeCents,
         valueCents, bitsForValueCents, priceCents, bitsForPriceCents, subShareBits, siteFeeCents, processingFeeCents, creatorFeeBits, snapshot };
 }
 

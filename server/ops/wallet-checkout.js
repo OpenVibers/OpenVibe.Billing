@@ -15,9 +15,11 @@ function offers(ctx, adapters) {
         // its own line. scale: how the amounts read (2 at par: 400 Vibes show as 4.00). next: an announced change.
         vibes: { minimum: ctx.rates.minPurchaseBits, maximum: ctx.rates.maxBits, price_tiers: ctx.rates.priceTiers,
             processing_fee: { pct: ctx.rates.processingFeePct, cents: ctx.rates.processingFeeFixedCents }, scale: ctx.rates.vibesScale,
+            ...(ctx.rates.paypalFeePct || ctx.rates.paypalFeeFixedCents ? { paypal_fee: { pct: ctx.rates.paypalFeePct, cents: ctx.rates.paypalFeeFixedCents, total_rounded_up_to_cents: ctx.rates.paypalRoundCents } } : {}),
             creator_receives_pct: 100 - ctx.rates.creatorFeePct,
             ...(ctx.rates.schedule && ctx.rates.schedule.next ? { next: { from: new Date(ctx.rates.schedule.from).toISOString(), price_tiers: ctx.rates.schedule.next.priceTiers,
                 processing_fee: { pct: ctx.rates.schedule.next.processingFeePct, cents: ctx.rates.schedule.next.processingFeeFixedCents }, creator_receives_pct: 100 - ctx.rates.schedule.next.creatorFeePct,
+                ...(ctx.rates.schedule.next.paypalFeePct || ctx.rates.schedule.next.paypalFeeFixedCents ? { paypal_fee: { pct: ctx.rates.schedule.next.paypalFeePct, cents: ctx.rates.schedule.next.paypalFeeFixedCents, total_rounded_up_to_cents: ctx.rates.schedule.next.paypalRoundCents } } : {}),
                 policy_url: `${ctx.config.baseUrl}/policy` } } : {}) },
         topup: { enabled: !!(ctx.config.credits.enabled && terms.enabled && terms.configured),
             amounts_cents: terms.configured ? terms.amountsCents : [], fee_bps: terms.feeBps },
