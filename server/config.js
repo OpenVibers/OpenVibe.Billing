@@ -142,6 +142,9 @@ function loadConfig(env = process.env) {
             paypalFeePct: num(env.BILLING_PAYPAL_FEE_PCT, 0),              // PayPal's own fee, when it differs from a card's
             paypalFeeFixedCents: int(env.BILLING_PAYPAL_FEE_CENTS, 0),
             paypalRoundCents: int(env.BILLING_PAYPAL_ROUND_CENTS, 1),       // the fan's PayPal total rounded up to this step
+            // The first N people who pay with PayPal pay no fee on their first purchase (the owner, 12-07: "first 10 people
+            // to use it get a promotion where there is no additional fees … so we break even"); 0 = no promotion.
+            paypalPromoFirst: Math.max(0, int(env.BILLING_PAYPAL_PROMO_FIRST, 10)),
             siteRouteFeePct: num(env.BILLING_SITE_ROUTE_FEE_PCT, 10),       // PowerChat site-route fee
             subPeriodDays: int(env.BILLING_SUB_PERIOD_DAYS, 31),
             minCashoutBits: int(env.BILLING_MIN_CASHOUT_BITS, 500),

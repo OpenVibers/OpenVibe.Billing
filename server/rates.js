@@ -56,6 +56,7 @@ function createRates(r) {
     const par = r.priceTiers.length === 1 && Math.abs(r.priceTiers[0].usd_per_bit - 1 / r.bitsPerUsd) < 1e-9;
     return { ...r, vibesScale: par && r.bitsPerUsd === 100 ? 2 : 0, creatorFeePct: r.creatorFeePct || 0, processingFeePct: r.processingFeePct || 0, processingFeeFixedCents: r.processingFeeFixedCents || 0,
         paypalFeePct: r.paypalFeePct || 0, paypalFeeFixedCents: r.paypalFeeFixedCents || 0, paypalRoundCents: r.paypalRoundCents || 1, paypalFeeCents,
+        paypalPromoFirst: r.paypalPromoFirst || 0,
         valueCents, bitsForValueCents, priceCents, bitsForPriceCents, subShareBits, siteFeeCents, processingFeeCents, creatorFeeBits, snapshot };
 }
 

@@ -42,7 +42,7 @@ const { createSchedule } = require('../server/rates');
     } finally { await before.close(); }
 
     // From the day on.
-    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
+    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing', BILLING_PAYPAL_PROMO_FIRST: '0' } });
     try {
         const fan = t.user(9101, 'fan');
         const creator = t.user(9102, 'creator');

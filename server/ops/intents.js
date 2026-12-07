@@ -40,6 +40,27 @@ async function refuseTierChange(db, subject, streamer, tier, ms) {
     if (running) fail(409, 'billing.tier_change_unsupported', `this member has tier ${sub.tier} until ${sub.current_period_end}; cancel it and join tier ${tier} when it ends`);
 }
 
+const PAYPAL_PROMO = 'paypal-first-10';
+
+/**
+ * The PayPal promotion for `subject`: the first `rates.paypalPromoFirst` people who pay with PayPal pay no fee on their
+ * first purchase (12-07). Only while a PayPal fee is in force; a place is used once such a purchase settles.
+ */
+async function paypalPromo(ctx, subject) {
+    const r = ctx.rates;
+    const first = r.paypalPromoFirst || 0;
+    if (!first || !(r.paypalFeePct > 0 || r.paypalFeeFixedCents > 0)) return null;
+    const used = await ctx.db.prepare("SELECT COUNT(DISTINCT subject) AS n FROM payment_intents WHERE provider = 'paypal' AND kind = 'purchase' AND status = 'settled' AND CAST(metadata AS TEXT) LIKE ?")
+        .get(`%"promo":"${PAYPAL_PROMO}"%`);
+    const left = Math.max(0, first - Number((used && used.n) || 0));
+    let applies = false;
+    if (left > 0 && subject) {
+        const mine = await ctx.db.prepare("SELECT 1 AS x FROM payment_intents WHERE provider = 'paypal' AND kind = 'purchase' AND status = 'settled' AND subject = ? LIMIT 1").get(subject);
+        applies = !mine;
+    }
+    return { first, left, applies };
+}
+
 async function create(ctx, input) {
     const { db, rates } = ctx;
     const provider = String(input.provider || '').toLowerCase();
@@ -58,6 +79,10 @@ async function create(ctx, input) {
         // The price of the Vibes, and the card processor's own fee on top of it, named (fair-fees schedule).
         const price = rates.priceCents(row.bits);
         row.fee_cents = rates.processingFeeCents(price, provider);   // PayPal's own fee when it is the provider (12-07)
+        if (provider === 'paypal' && row.fee_cents) {
+            const promo = await paypalPromo(ctx, subject);
+            if (promo && promo.applies) { row.fee_cents = 0; row.promo = PAYPAL_PROMO; }   // one of the first N: no fee
+        }
         row.amount_cents = price + row.fee_cents;
     } else if (kind === 'subscription') {
         row.streamer_subject = userSubject(input.streamer, 'streamer');
@@ -81,6 +106,7 @@ async function create(ctx, input) {
     row.metadata = { rates: rates.snapshot({ price_tiers: kind === 'purchase' ? rates.priceTiers : undefined, sub_share_pct: rates.subSharePct, site_route_fee_pct: rates.siteRouteFeePct }) };
     if (kind === 'purchase' && row.fee_cents) row.metadata.processing_fee_cents = row.fee_cents;
     if (row.receiving_account) row.metadata.receiving_account = row.receiving_account;
+    if (row.promo) row.metadata.promo = row.promo;
     if (row.tier) Object.assign(row.metadata, { tier: row.tier, tier_price_cents: row.amount_cents - row.fee_cents });
     await db.prepare(`INSERT INTO payment_intents (id, provider, provider_ref, kind, subject, streamer_subject, amount_cents, fee_cents, bits, route,
             auto_renew, status, metadata, created_at, updated_at)
@@ -159,4 +185,4 @@ function present(i) {
     };
 }
 
-module.exports = { find, findByProviderRef, create, createCreditsTopup, setProviderRef, mergeMetadata, setStatus, markSettled, present, parse, settledInLive, refuseIfSettledInLive };
+module.exports = { paypalPromo, PAYPAL_PROMO, find, findByProviderRef, create, createCreditsTopup, setProviderRef, mergeMetadata, setStatus, markSettled, present, parse, settledInLive, refuseIfSettledInLive };
