@@ -27,6 +27,10 @@ const DAY = 86_400_000;
         assert.strictEqual(now['ai.gpu'].value, '5');
         assert.strictEqual(now['ai.gpu'].kind, 'margin_percent');
         assert.ok(Array.isArray(r.json.history['ai.gpu']));
+        // A computer's hour (12-08): 10¢ = 100,000,000 nano-USD, by the hour, public like the rest.
+        assert.strictEqual(now['computer.hour'].value, '100000000');
+        assert.strictEqual(now['computer.hour'].unit, 'hour');
+        assert.strictEqual(now['computer.hour'].kind, 'unit_price_nano');
     });
 
     await check('a person seen today is locked to today\'s prices', async () => {
