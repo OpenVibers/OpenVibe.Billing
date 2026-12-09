@@ -116,8 +116,13 @@ function createActorLimits({ config, db, now = () => Date.now(), registry = null
         return historyLimit(req, res, next);
     }
 
-    /** A person reading their own Vibes (GET /api/me/vibes: the navbar on every site, once per menu): 30 a minute, 600 an hour. */
-    const selfLimit = limiter('billing.vibes.self', { minute: 30, hour: 600 });
+    /**
+     * A person reading their own money (GET /api/me/vibes, /balance, /credits, /activity, /balances/changes, /membership,
+     * /vibes/charges: the navbar on every site, the purse and the wallet share it): 120 a minute, 3000 an hour, as a
+     * history read. 30 a minute (12-09, UI note #280) was spent by one wallet load beside a few open tabs, and the wallet
+     * read the 429 as "Opening soon".
+     */
+    const selfLimit = limiter('billing.vibes.self', { minute: 120, hour: 3000 });
     function selfRead(req, res, next) {
         req.limitPerson = personOf(req.person && req.person.subject);
         return selfLimit(req, res, next);
