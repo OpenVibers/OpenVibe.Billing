@@ -69,6 +69,9 @@ const A_INF = {
     sandboxCredit: (subject, projectId) => ({ kind: 'usd_credit_sandbox', owner: ownerOf(subject, projectId), currency: CURRENCY }),
     // The issuer the grants come from and sandbox charges return to (owner null).
     sandbox: () => ({ kind: 'usd_credit_sandbox', owner: null, currency: CURRENCY }),
+    // A membership's AI credit (migration 0023): the member's own account, and the issuer it comes from (owner null).
+    member: (subject) => ({ kind: 'usd_credit_member', owner: `user:${subject}`, currency: CURRENCY }),
+    memberIssuer: () => ({ kind: 'usd_credit_member', owner: null, currency: CURRENCY }),
     revenue: () => ({ kind: 'platform_revenue', owner: null, currency: CURRENCY }),
     // A top-up's money arrives from the checkout provider in nano-USD (D9), not through the Vibes usd-cents clearing.
     clearing: (provider) => ({ kind: 'provider_clearing', owner: provider, currency: CURRENCY }),
@@ -103,6 +106,41 @@ const nanoNonNeg = nano;
 // call. Both moves are one 'credit' transaction through fx_conversion (bits and nano), checked by reconcile.js
 // (fx.mirror: nano = -bits x 10,000,000). Projects and sandbox holds are untouched. BILLING_VIBES_FLOAT=0 turns it off.
 const NANO_PER_BIT = 10_000_000n;
+const memberCreditOn = (config) => !(config && config.credits && config.credits.memberCredit === false);
+
+/** Grant a member's AI credit for a paid period (memberships.js), from the issuer. Idempotent by key. */
+async function memberGrant(ctx, subjectId, nanoAmount, key, metadata = {}) {
+    const n = BigInt(nanoAmount);
+    if (n <= 0n) return null;
+    const { txn } = await post(ctx, {
+        type: 'credit', idempotencyKey: `credit:member-grant:${key}`, actor: ACTOR, fromSubject: null, toSubject: subjectId,
+        entries: [entry(A_INF.memberIssuer(), -n), entry(A_INF.member(subjectId), n)],
+        metadata: { credit: 'member_grant', nano_usd: String(n), ...metadata },
+    });
+    return txn;
+}
+
+/** What a member's credit has left, free of running holds, back to the issuer (the period ended). Idempotent by key. */
+async function memberLapse(ctx, subjectId, key) {
+    const row = await ctx.db.prepare(`SELECT id FROM accounts WHERE kind = 'usd_credit_member' AND owner_subject = ? AND currency = 'nano-usd'`).get(`user:${subjectId}`);
+    if (!row) return 0n;
+    const free = await available(ctx.db, row.id);
+    if (free <= 0n) return 0n;
+    await post(ctx, {
+        type: 'credit', idempotencyKey: `credit:member-lapse:${key}`, actor: ACTOR, fromSubject: subjectId, toSubject: null,
+        entries: [entry(A_INF.member(subjectId), -free), entry(A_INF.memberIssuer(), free)],
+        metadata: { credit: 'member_lapse', nano_usd: String(free) },
+    });
+    return free;
+}
+
+/** A member's credit left now (free of running holds), nano-USD; 0 for anyone else. */
+async function memberLeft(db, subjectId) {
+    const row = await db.prepare(`SELECT id FROM accounts WHERE kind = 'usd_credit_member' AND owner_subject = ? AND currency = 'nano-usd'`).get(`user:${subjectId}`);
+    if (!row) return 0n;
+    const free = await available(db, row.id);
+    return free > 0n ? free : 0n;
+}
 const fxNano = () => ({ kind: 'fx_conversion', owner: null, currency: CURRENCY });
 const vibesFloatOn = (config) => !(config && config.credits && config.credits.vibesFloat === false);
 
@@ -167,7 +205,7 @@ async function assertNotFrozen(db) {
     if (await isFrozen(db)) fail(503, 'billing.frozen', 'the economy is frozen: inference writes are refused');
 }
 
-const KINDS = new Set(['usd_credit', 'usd_credit_sandbox']);
+const KINDS = new Set(['usd_credit', 'usd_credit_sandbox', 'usd_credit_member']);
 
 /**
  * The account row id for a (subject, project_id), selected FOR UPDATE. Creates the account and balance row if absent.
@@ -275,7 +313,18 @@ async function createHold(ctx, input) {
             if (existing.request_fingerprint !== fingerprint) fail(409, 'billing.hold_key_reused', 'the same idempotency_key with a different fingerprint is already used');
             return { hold: presentHold(existing, await available(db, existing.account_id)), replay: true };
         }
-        const accountId = await lockAccount(db, subject.id, projectId, nowIso, sandbox ? 'usd_credit_sandbox' : 'usd_credit');
+        // A member's AI credit pays first (memberships, plan §A3): a personal, real hold is held from it when it covers the
+        // whole hold; otherwise from the person's Vibes (the float below). It is never split across the two.
+        let accountId = null;
+        if (!sandbox && !projectId && subject.type === 'user' && memberCreditOn(config)) {
+            const memberRow = await db.prepare(`SELECT id FROM accounts WHERE kind = 'usd_credit_member' AND owner_subject = ? AND currency = 'nano-usd'`).get(`user:${subject.id}`);
+            if (memberRow) {
+                const mid = await lockAccount(db, subject.id, null, nowIso, 'usd_credit_member');
+                if (await available(db, mid) >= maxNano) accountId = mid;
+            }
+        }
+        if (accountId == null) accountId = await lockAccount(db, subject.id, projectId, nowIso, sandbox ? 'usd_credit_sandbox' : 'usd_credit');
+        const onMember = (await kindOf(db, accountId)) === 'usd_credit_member';
         // The same key at the same moment: the account lock serializes them, so the second sees the first's hold here.
         const raced = await db.prepare('SELECT * FROM credit_holds WHERE idempotency_key = ?').get(idempotencyKey);
         if (raced) {
@@ -283,7 +332,7 @@ async function createHold(ctx, input) {
             return { hold: presentHold(raced, await available(db, raced.account_id)), replay: true };
         }
         let avail = await available(db, accountId);
-        const fromVibes = !sandbox && !projectId && subject.type === 'user' && vibesFloatOn(config);
+        const fromVibes = !onMember && !sandbox && !projectId && subject.type === 'user' && vibesFloatOn(config);
         if (avail < maxNano && fromVibes) {
             if (await fundFromVibes(ctx, subject.id, maxNano - avail, `hold:${idempotencyKey}`)) avail = await available(db, accountId);
         }
@@ -422,13 +471,18 @@ async function settleHold(ctx, input) {
         }
         const released = collected >= held ? 0n : held - collected;
 
-        const sandbox = (await kindOf(db, hold.account_id)) === 'usd_credit_sandbox';
+        const heldKind = await kindOf(db, hold.account_id);
+        const sandbox = heldKind === 'usd_credit_sandbox';
+        const member = heldKind === 'usd_credit_member';
         const { txn } = await post(ctx, {
             type: 'credit', idempotencyKey: `credit:settle:${idempotencyKey}`, actor: input.actor || ACTOR,
             fromSubject: hold.subject, toSubject: null, ...(sandbox ? { test: true } : {}),
+            // A member's credit goes back to its issuer when spent (it is OpenVibe's gift, never revenue or Vibes).
             entries: sandbox
                 ? [entry(A_INF.sandboxCredit(hold.subject, hold.project_id), -collected), entry(A_INF.sandbox(), collected)]
-                : [entry(A_INF.credit(hold.subject, hold.project_id), -collected), entry(A_INF.revenue(), collected)],
+                : member
+                    ? [entry(A_INF.member(hold.subject), -collected), entry(A_INF.memberIssuer(), collected)]
+                    : [entry(A_INF.credit(hold.subject, hold.project_id), -collected), entry(A_INF.revenue(), collected)],
             metadata: {
                 credit: 'settle', hold_id: holdId, project_id: hold.project_id, credential_id: hold.credential_id,
                 usage, retail, byok, supply_cost_nano_usd: String(supplyCost), attempts, released_nano_usd: String(released),
@@ -650,6 +704,7 @@ async function findSettlement(db, { holdId, id } = {}) {
 }
 
 module.exports = {
+    memberGrant, memberLapse, memberLeft,
     createHold, extendHold, settleHold, releaseHold, sweepExpired, sandboxGrant, statement,
     findHold, findSettlement, computeCharge, available, topupTerms, A_INF, CURRENCY, NANO_PER_CENT,
     ownerOf, parseSubject, PROJECT_ID_RE, nano, heldOnAccount,

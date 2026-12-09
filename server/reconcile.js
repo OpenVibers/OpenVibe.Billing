@@ -124,6 +124,10 @@ async function reconcile(ctx, { store = true, trigger = 'manual' } = {}) {
     const promoMixed = await db.prepare(`SELECT e.txn_id FROM ledger_entries e JOIN accounts a ON a.id = e.account_id GROUP BY e.txn_id
         HAVING bool_or(a.kind IN ('promo_credit', 'promo_reserve')) AND bool_or(a.kind NOT IN ('promo_credit', 'promo_reserve')) LIMIT 100`).all();
     check('promo.isolated', !promoMixed.length, promoMixed.length ? { offenders: promoMixed } : null);
+    // A membership's AI credit (migration 0023) moves only between a member and its issuer: never into Vibes or revenue.
+    const memberMixed = await db.prepare(`SELECT e.txn_id FROM ledger_entries e JOIN accounts a ON a.id = e.account_id GROUP BY e.txn_id
+        HAVING bool_or(a.kind = 'usd_credit_member') AND bool_or(a.kind <> 'usd_credit_member') LIMIT 100`).all();
+    check('member.isolated', !memberMixed.length, memberMixed.length ? { offenders: memberMixed } : null);
 
     const periods = await db.prepare(`SELECT e.id, e.subscription_id, e.ends_at, e.source_txn, e.revoked_reason, t.type AS txn_type, s.legacy_live_id,
             (SELECT COUNT(*) FROM transactions r WHERE r.reverses_txn = e.source_txn AND r.type IN ('refund', 'chargeback')) AS reversals

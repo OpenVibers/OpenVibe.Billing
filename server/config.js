@@ -234,6 +234,10 @@ function loadConfig(env = process.env) {
             sweepIntervalMs: int(env.BILLING_INFERENCE_SWEEP_MS, 0),
             // D13: a person's metered calls are held from their Vibes (ops/credits.js, the float). On unless set to 0.
             vibesFloat: env.BILLING_VIBES_FLOAT !== '0',
+            // A membership's AI credit (ops/memberships.js grants it): pays holds first. On unless set to 0.
+            memberCredit: env.BILLING_MEMBER_AI_CREDIT !== '0',
+            // The credit a paid period brings, nano-USD (plan-memberships-1208.md: Plus $2.50, Pro $6).
+            memberCreditNano: { plus: String(env.BILLING_MEMBER_AI_PLUS_NANO || '2500000000'), pro: String(env.BILLING_MEMBER_AI_PRO_NANO || '6000000000') },
         },
 
         // D12 `billing.vibes`: Vibes Pay limits and Get Vibes with Balance. The defaults are closed; the store in
