@@ -58,7 +58,16 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}dt{c
 .shipped{max-width:1180px;margin:24px auto;padding:0 16px 24px;color:var(--muted);font-size:.85rem}
 `;
 const CSS_HASH = `sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}`;
-const CSP = `default-src 'none'; style-src '${CSS_HASH}'; img-src 'self' https://openvibe.media; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+// img-src data: is the tab icon below (an inline SVG), so the browser never asks /favicon.ico (a 404 on every visit).
+const CSP = `default-src 'none'; style-src '${CSS_HASH}'; img-src 'self' data: https://openvibe.media; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(require('openvibe-shared/app-icon').favicon({ site: 'network' })).replace(/'/g, '%27');
+// The header's way on for someone who is not staff (Codex's smoke of 12-09: the header had no navigation at all).
+// Plain links: the console loads no scripts, so the network's shared bar does not run here.
+const GUEST_NAV = [
+    ['https://openvibe.network/my', 'Your Vibes'],
+    ['/policy', 'Prices and rules'],
+    ['https://openvibe.network', 'OpenVibe.Network'],
+];
 
 // ── Formatting ───────────────────────────────────────────────
 const n = (v) => Number(v || 0).toLocaleString('en-US');
@@ -103,11 +112,11 @@ function shippedLine() {
 
 function layout({ title, section, staff, csrf, frozen, notice, error, body }) {
     return `<!doctype html>${render(html`<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${title} · Billing staff</title><style>${new Raw(CSS)}</style></head>
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${title} · Billing staff</title><link rel="icon" type="image/svg+xml" href="${ICON_URI}"><style>${new Raw(CSS)}</style></head>
 <body><header><div class="bar"><span class="brand">OpenVibe.Billing · staff</span>
 ${staff ? html`<nav>${NAV.map(([href, label, id]) => html`<a href="${href}" class="${id === section ? 'on' : ''}">${label}</a>`)}</nav>
 <span class="who"><span>${staff.username ? `@${staff.username}` : ''} <code>${staff.subject}</code></span>
-<form class="inline" method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="${csrf}"><button class="link" type="submit">Sign out</button></form></span>` : ''}
+<form class="inline" method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="${csrf}"><button class="link" type="submit">Sign out</button></form></span>` : html`<nav aria-label="Billing">${GUEST_NAV.map(([href, label]) => html`<a href="${href}">${label}</a>`)}</nav>`}
 </div></header><main>
 ${frozen ? html`<div class="banner frozen"><strong>The economy is frozen.</strong> Writes are refused, reads are served, provider webhooks are stored and held. <a href="/freeze">Freeze controls</a></div>` : ''}
 ${notice ? html`<div class="banner done">${notice}</div>` : ''}
