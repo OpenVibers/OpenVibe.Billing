@@ -47,6 +47,14 @@ const SCHEMA = {
             title: 'Open Balance', description: 'When on, people have a Balance: services can hold and spend it, and people see it on their account. Off (the default) answers that Balance is closed. Turning it off again stops new holds; nothing already spent is undone.',
             'x-group': GROUP, 'x-env': 'BILLING_CREDITS', 'x-danger': true,
         },
+        // Try it first (12-08, plan AD.43: "the owner tests the money path before public enable"): Balance works for
+        // these people while Open Balance is off for everyone else. The owner's own usr_ id first.
+        testers: {
+            type: 'array', items: { type: 'string', pattern: '^usr_[0-9A-Za-z]{8,40}$' }, maxItems: 20, uniqueItems: true, default: [],
+            title: 'Try Balance first', description: 'People (their usr_ ids) who have Balance while it is closed to everyone else, so the money path can be tested before it opens. Empty (the default): nobody. Has no effect once Open Balance is on.',
+            'x-example': 'usr_01…',
+            'x-group': GROUP, 'x-env': 'BILLING_CREDITS_TESTERS', 'x-danger': true,
+        },
         sandbox: {
             type: 'boolean', default: false,
             title: 'Free test Balance', description: 'When on, test accounts can be given made-up Balance to try paid features without paying. For development and integration tests only; off (the default) in production.',
@@ -304,6 +312,10 @@ function storeEnv(env) {
         if (out[name] == null) continue;
         out[name] = ['1', 'true', 'yes', 'on'].includes(String(out[name]).toLowerCase()) ? '1' : '0';
     }
+    // BILLING_CREDITS_TESTERS: usr_ ids, comma or space separated (or already a JSON list)
+    if (out.BILLING_CREDITS_TESTERS != null && !String(out.BILLING_CREDITS_TESTERS).trim().startsWith('[')) {
+        out.BILLING_CREDITS_TESTERS = JSON.stringify(String(out.BILLING_CREDITS_TESTERS).split(/[\s,]+/).filter(Boolean));
+    }
     const raw = out.BILLING_CREDITS_TOPUP_AMOUNTS_CENTS;
     if (raw != null) {
         const parsed = parseAmounts(raw);
@@ -343,6 +355,7 @@ function vibesStoreEnv(env) {
 function applyValues(config, values) {
     const credits = config.credits || (config.credits = {});
     credits.enabled = values.credits === true;
+    credits.testers = Array.isArray(values.testers) ? values.testers.filter((t) => typeof t === 'string' && /^usr_[0-9A-Za-z]{8,40}$/.test(t)) : [];
     credits.sandbox = values.sandbox === true;
     const lease = Number(values.hold_lease_seconds);
     credits.leaseSeconds = Number.isFinite(lease) ? Math.max(1, Math.min(86_400, Math.trunc(lease))) : 300;

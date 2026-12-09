@@ -95,4 +95,20 @@ async function assertNotFrozen(ctx) {
 /** Movement summary for a subject from a transaction's entries (used in API responses). */
 function subjectRef(id) { return id ? { type: 'user', id } : null; }
 
-module.exports = { A, BITS, CENTS, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, userSubject, positiveInt, text, isFrozen, assertNotFrozen, subjectRef };
+/**
+ * Is Balance open for `subject` (a usr_ id, 'user:usr_…' or { type: 'user', id })? Open Balance is on for everyone, or
+ * the person is in the owner's testers list. Without a subject (a hold's extend, settle or release, which act on a
+ * hold only a permitted person could have made): on, or any tester listed.
+ */
+function creditsOpenFor(config, subject) {
+    const c = (config && config.credits) || {};
+    if (c.enabled) return true;
+    const testers = Array.isArray(c.testers) ? c.testers : [];
+    if (!testers.length) return false;
+    if (subject === undefined) return true;
+    const id = subject && typeof subject === 'object' ? (subject.type === 'user' ? subject.id : null)
+        : typeof subject === 'string' ? (subject.startsWith('user:') ? subject.slice(5) : subject) : null;
+    return Boolean(id) && testers.includes(id);
+}
+
+module.exports = { creditsOpenFor, A, BITS, CENTS, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, userSubject, positiveInt, text, isFrozen, assertNotFrozen, subjectRef };

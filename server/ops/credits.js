@@ -107,8 +107,8 @@ function parseSubject(v) {
     return { type: 'user', id: userSubject(v) };
 }
 
-function assertEnabled(config) {
-    if (!config.credits || !config.credits.enabled) fail(503, 'billing.not_enabled', 'BILLING_CREDITS is off');
+function assertEnabled(config, subject) {
+    if (!require('./common').creditsOpenFor(config, subject)) fail(503, 'billing.not_enabled', 'BILLING_CREDITS is off');
 }
 
 function assertSandbox(config) {
@@ -199,7 +199,7 @@ function presentSettlement(row) {
  */
 async function createHold(ctx, input) {
     const { db, config } = ctx;
-    assertEnabled(config);
+    assertEnabled(config, parseSubject(input && input.subject));
     await assertNotFrozen(db);
     const subject = parseSubject(input.subject);
     const projectId = text(input.project_id, 'project_id');
@@ -423,7 +423,7 @@ async function releaseHold(ctx, input) {
  */
 async function sweepExpired(ctx) {
     const { db, config } = ctx;
-    if (!config.credits || !config.credits.enabled) return { released: 0 };
+    if (!require('./common').creditsOpenFor(config)) return { released: 0 };
     if (await isFrozen(db)) return { released: 0, frozen: true };
     const nowIso = iso(ctx.now());
     const due = await db.prepare(`SELECT id FROM credit_holds WHERE status IN ('active', 'extended') AND lease_expires_at <= ?::timestamptz ORDER BY lease_expires_at, id FOR UPDATE`).all(nowIso);
@@ -440,7 +440,7 @@ async function sweepExpired(ctx) {
  */
 async function sandboxGrant(ctx, input) {
     const { db, config } = ctx;
-    assertEnabled(config);
+    assertEnabled(config, parseSubject(input && input.subject));
     assertSandbox(config);
     await assertNotFrozen(db);
     const subject = parseSubject(input.subject);
@@ -477,7 +477,7 @@ async function sandboxGrant(ctx, input) {
  */
 async function statement(ctx, subject, projectId = null, { limit = 50 } = {}) {
     const { db, config } = ctx;
-    assertEnabled(config);
+    assertEnabled(config, subject);
     const owner = ownerOf(subject, projectId);
     const acct = await db.prepare(`SELECT a.id, b.balance::text AS balance FROM accounts a JOIN account_balances b ON b.account_id = a.id
         WHERE a.kind = 'usd_credit' AND a.owner_subject = ? AND a.currency = 'nano-usd'`).get(owner);

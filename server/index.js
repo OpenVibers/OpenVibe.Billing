@@ -68,7 +68,7 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
         if (config.credits.sweepIntervalMs > 0) {
             every(config.credits.sweepIntervalMs, async () => {
                 // The owner may open the ledger live; the sweep follows the current setting.
-                if (!ctx.config.credits.enabled) return;
+                if (!require('./ops/common').creditsOpenFor(ctx.config)) return;   // on, or testers trying it first
                 const out = await inference.sweepExpired(ctx);
                 if (out.released) console.log(`[Billing] inference lease sweep: ${out.released} expired holds released`);
             });

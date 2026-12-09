@@ -39,7 +39,7 @@ const KEK = 'k1:' + crypto.randomBytes(32).toString('base64');
         assert.strictEqual(ns.sealed, false);
         assert.strictEqual(ns.kek, null);
         const p = ns.schema.properties;
-        assert.deepStrictEqual(Object.keys(p).sort(), ['credits', 'hold_lease_seconds', 'sandbox', 'topup', 'topup_amounts_cents', 'topup_fee_bps']);
+        assert.deepStrictEqual(Object.keys(p).sort(), ['credits', 'hold_lease_seconds', 'sandbox', 'testers', 'topup', 'topup_amounts_cents', 'topup_fee_bps']);
         for (const k of Object.keys(p)) {
             assert.strictEqual(p[k]['x-group'], 'Balance', `${k}: x-group`);
             assert.ok(p[k].title && p[k].description, `${k}: title and description`);
