@@ -20,6 +20,8 @@ const KINDS = ['tip', 'donation', 'paid_interaction'];
 
 // ADR-012 / plan T5: promo credits (A.promo, ops/promo.js) are a non-transferable allowance. create() moves bought
 // Vibes only (A.credit(from)); never add A.promo as a source here, and never as a target of refund().
+const founders = require('./founders');
+
 async function create(ctx, input) {
     const { db, rates } = ctx;
     const amount = positiveInt(input.amount, 'amount', rates.maxBits);
@@ -39,7 +41,9 @@ async function create(ctx, input) {
         const existing = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(input.idempotencyKey);
         if (existing) return { txn: await getTxn(db, existing.id), replay: true };
         await requireFunds(db, A.credit(from), amount, 'credit');
-        const fee = rates.creatorFeeBits(amount);
+        // A founder (the first 100 streamers, for a year) keeps every bit (ops/founders.js, the owner's 12-07 decision).
+        const founder = await founders.activeFounder(db, to, ctx.now());
+        const fee = founder ? 0 : rates.creatorFeeBits(amount);
         const { txn } = await post(ctx, {
             type: 'donation',
             idempotencyKey: input.idempotencyKey,
@@ -48,7 +52,7 @@ async function create(ctx, input) {
             actor: input.actor,
             fromSubject: from,
             toSubject: to,
-            metadata: { kind, amount_bits: amount, ...(fee ? { fee_bits: fee, creator_bits: amount - fee } : {}), target, message, rates: rates.snapshot() },
+            metadata: { kind, amount_bits: amount, ...(fee ? { fee_bits: fee, creator_bits: amount - fee } : {}), ...(founder ? { founder: true } : {}), target, message, rates: rates.snapshot() },
         });
         await enqueue(ctx, { event_type: 'billing.transaction.settled', subject: { type: 'transaction', id: txn.id }, payload: summary(txn), traceId: input.traceId });
         return { txn, replay: false };

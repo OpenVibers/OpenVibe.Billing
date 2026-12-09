@@ -30,6 +30,7 @@ const usage = require('../ops/usage');
 const promo = require('../ops/promo');
 const rating = require('../ops/rating');
 const priceBook = require('../ops/price-book');
+const founders = require('../ops/founders');
 const tiers = require('../ops/tiers');
 const { stats } = require('../ops/stats');
 const vibes = require('../ops/vibes');
@@ -83,10 +84,24 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         res.json({ rule: priceBook.RULE, current: await priceBook.current(db, ctx.now()), history: await priceBook.history(db) });
     }));
 
+    // ── Founders (the owner, 12-07): the first 100 streamers keep 100 % for a year ─────
+    // OpenVibe.Live names who started streaming first; Billing holds the 100 seats and the year (ops/founders.js).
+    r.post('/founders', ...write(CAP.subscription, async (req, res) => {
+        const b = req.body || {};
+        const out = await founders.grant(ctx, userSubject(b.subject, 'subject'), actorOf(req).principal);
+        res.status(out.created ? 201 : 200).json(out);
+    }));
+    r.get('/founders/:subject', ...read([CAP.subscription, CAP.entitlement], async (req, res) => {
+        const row = await founders.activeFounder(db, pathSubject(req.params.subject), ctx.now());
+        res.json({ founder: founders.present(row), seats: await founders.counts(db) });
+    }));
+
     // ── Rates (public: prices the UI shows) ──────────────────
-    r.get('/rates', (req, res) => {
+    r.get('/rates', wrap(async (req, res) => {
         const rt = ctx.rates;
+        const seats = await founders.counts(db).catch(() => null);
         res.json({
+            ...(seats ? { founders: seats } : {}),
             currency: 'vibes-bits', bits_per_usd: rt.bitsPerUsd, price_tiers: rt.priceTiers, min_purchase_bits: rt.minPurchaseBits, vibes_scale: rt.vibesScale,
             // Each package's price, the card processor's fee added at checkout (named), and what the buyer pays.
             packages: [100, 500, 1000, 2500, 5000, 10000, 25000].map((bits) => { const price = rt.priceCents(bits); const fee = rt.processingFeeCents(price); const pp = rt.processingFeeCents(price, 'paypal');
@@ -104,7 +119,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
             cashout: { min_bits: rt.minCashoutBits, escrow_days: rt.escrowDays },
             providers: Object.fromEntries(Object.values(adapters).map((a) => [a.name, a.enabled])),
         });
-    });
+    }));
 
     // ── Checkout intents ─────────────────────────────────────
     r.post('/intents', ...write(CAP.intent, async (req, res) => {

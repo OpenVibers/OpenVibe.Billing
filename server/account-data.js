@@ -56,6 +56,8 @@ const TABLES = [
     { table: 'balance_reads', subject: 'subject', file: null },
     // Locked prices (12-08): the day this person's prices are locked to is theirs to see, and goes with the account.
     { table: 'price_locks', subject: 'subject', file: 'price-lock.json', columns: ['locked_at', 'created_at'] },
+    // Founders (12-07): a person's seat, rank and year are theirs to see.
+    { table: 'founders', subject: 'subject', file: 'founder.json', columns: ['rank', 'since', 'until', 'created_at'] },
 ];
 
 /** Accounts with their balances (a balance is the account's cached sum of ledger entries). */
