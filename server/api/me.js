@@ -185,8 +185,10 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
     // Where a membership is joined from (a site name like live), for a promotion offered there; anything else is none.
     const siteOf = (v) => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v) ? v : null);
     const PERKS = {
-        plus: ['100 GB of storage', 'Restream to 5 places', 'Your look: name colors, marks, 5 emote slots', 'AI credit every month', 'A short name and your own address'],
-        pro: ['Everything in Plus', '250 GB of storage', 'Restream to every place', 'Global emotes everyone can use', 'More AI credit, open models at cost', 'Up to 10 own addresses'],
+        // The monthly credit (ops/memberships.js grantCredit) is spent before your Vibes on every AI and compute hold, a
+        // desktop on OpenVibe's machines too (10¢ an hour): Pro's $6 covers the 10 included desktop hours (plan §2.5).
+        plus: ['100 GB of storage', 'Restream to 5 places', 'Your look: name colors, marks, 5 emote slots', 'AI credit every month ($2.50), for AI and desktops', 'A short name and your own address'],
+        pro: ['Everything in Plus', '250 GB of storage', 'Restream to every place', 'Global emotes everyone can use', 'More AI credit ($6 a month): AI, and 10+ desktop hours', 'Open models at cost', 'Up to 10 own addresses'],
     };
     r.get('/membership', person, limits.selfRead, async (req, res) => {
         try {
