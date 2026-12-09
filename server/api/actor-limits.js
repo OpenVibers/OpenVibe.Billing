@@ -39,6 +39,8 @@ const BUDGETS = {
     'billing.balance.read-mark': { minute: 60, hour: 1200 },
     // Getting Vibes with Balance (POST /api/me/vibes/from-balance): a few buys at a time.
     'billing.vibes.from_balance': { minute: 5, hour: 30 },
+    // Joining, changing or cancelling a membership (POST /api/me/membership…): a few at a time (12-08).
+    'billing.membership.change': { minute: 5, hour: 30 },
     // A tip, donation or paid interaction from a person's credit: one a second at most, above Tips' own
     // 20 a minute per supporter, so no real supporter meets it.
     'billing.transfer.create': { minute: 60, hour: 1200 },

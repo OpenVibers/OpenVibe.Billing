@@ -68,4 +68,7 @@ assert.ok(tls.indexOf(prices[0]) < tls.indexOf('location ^~ /api/v1 { deny all; 
 const ratesLoc = tls.match(/location = \/api\/v1\/rates \{([\s\S]*?)\n    \}/);
 assert.ok(ratesLoc && /limit_except GET \{ deny all; \}/.test(ratesLoc[1]) && /proxy_pass http:\/\/127\.0\.0\.1:4600;/.test(ratesLoc[1]), 'the public Vibes rates: GET only (12-08)');
 assert.ok(tls.indexOf(ratesLoc[0]) < tls.indexOf('location ^~ /api/v1 { deny all; }'), 'before the /api/v1 deny');
+const member = tls.match(/location ~ "\^\/api\/me\/membership\(\/cancel\)\?\$" \{([\s\S]*?)\n    \}/);
+assert.ok(member && /limit_req /.test(member[1]) && /proxy_pass http:\/\/127\.0\.0\.1:4600;/.test(member[1]), 'the Membership sheet: rate limited (12-08)');
+assert.ok(tls.indexOf(member[0]) < tls.indexOf('location ^~ /api/ { return 404; }'), 'before the /api 404');
 console.log('nginx vhost: the policy is indexable, the rest noindex; /api/me/vibes, /api/me/balance, /api/me/balance/transfers, /api/me/vibes/from-balance, /api/me/activity, /api/me/credits, /api/me/credits/topups, /api/me/balances/changes and /api/me/balances/read public; /api/v1/vibes/ public to apps (app tokens); the rest of /api/v1 loopback only');

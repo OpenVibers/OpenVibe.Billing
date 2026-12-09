@@ -36,6 +36,7 @@ const { A } = require('../ops/common');
 const topups = require('../ops/topups');
 const balances = require('../ops/balance');
 const vibesPay = require('../ops/vibes');
+const memberships = require('../ops/memberships');
 const activity = require('../ops/activity');
 const gainLoss = require('../ops/balance-changes');
 
@@ -178,6 +179,45 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
                 return failure(req, res, e, 'the purchase is unavailable');
             }
         });
+
+    // ── Membership (12-08; the owner's 12-07 §10): what the wallet's Membership sheet reads and does ─────
+    // The person's membership now, and both plans at their own price (locked like every price, ops/price-book.js).
+    const PERKS = {
+        plus: ['100 GB of storage', 'Restream to 5 places', 'Your look: name colors, marks, 5 emote slots', 'AI credit every month', 'A short name and your own address'],
+        pro: ['Everything in Plus', '250 GB of storage', 'Restream to every place', 'Global emotes everyone can use', 'More AI credit, open models at cost', 'Up to 10 own addresses'],
+    };
+    r.get('/membership', person, limits.selfRead, async (req, res) => {
+        try {
+            const s = req.person.subject;
+            const now = ctx.now();
+            const plans = [];
+            for (const plan of memberships.PLANS) {
+                const cents = await memberships.priceCentsFor(ctx.db, s, plan, now).catch(() => null);
+                if (cents != null) plans.push({ plan, price_cents: cents, vibes: ctx.rates.bitsForValueCents(cents) / 100, per: 'month', perks: PERKS[plan] });
+            }
+            return res.json({ membership: await memberships.of(ctx.db, s, now), plans, credit_bits: await balance(ctx.db, A.credit(s)) });
+        } catch (e) {
+            return failure(req, res, e, 'the membership is unavailable');
+        }
+    });
+    r.post('/membership', express.json({ limit: '16kb' }), person, limits.budget('billing.membership.change', (req) => req.person && req.person.subject), async (req, res) => {
+        try {
+            const b = req.body || {};
+            const key = String(b.idempotency_key || '');
+            if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) return problem(res, 422, 'billing.invalid_input', 'idempotency_key is required (8-128 of A-Z a-z 0-9 . _ : -)');
+            const out = await memberships.join(ctx, { subject: req.person.subject, plan: String(b.plan || ''), idempotencyKey: `me-membership:${req.person.subject}:${key}`, actor: { principal: req.person.subject } });
+            return res.status(out.replay ? 200 : 201).json({ membership: out.membership });
+        } catch (e) {
+            return failure(req, res, e, 'the membership could not be started');
+        }
+    });
+    r.post('/membership/cancel', express.json({ limit: '16kb' }), person, limits.budget('billing.membership.change', (req) => req.person && req.person.subject), async (req, res) => {
+        try {
+            return res.json(await memberships.cancel(ctx, { subject: req.person.subject }));
+        } catch (e) {
+            return failure(req, res, e, 'the membership could not be cancelled');
+        }
+    });
 
     // ── Vibes Pay (D12): the pay sheet's charge ───────────────
     // What the sheet shows: the app (name and icon from Network's registry, the id when it cannot be read), the item,
