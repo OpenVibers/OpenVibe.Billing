@@ -62,6 +62,9 @@ const KINDS = Object.freeze([
     // ── Vibes / Balance: Billing's transaction type + metadata ──────────────────────────────────
     Object.freeze({ id: 'ai-usage', match: 'credit:settle', site: 'billing', text: 'for AI usage' }),
     Object.freeze({ id: 'topup', match: 'credit:topup', site: 'billing', text: 'for adding money to your Balance' }),
+    // D13: Vibes are the Balance. A metered call is held from your Vibes, and what it did not cost comes back.
+    Object.freeze({ id: 'vibes-held', match: 'credit:vibes_fund', site: 'billing', text: 'held for AI and other pay-as-you-go use' }),
+    Object.freeze({ id: 'vibes-back', match: 'credit:vibes_sweep', site: 'billing', text: 'back from pay-as-you-go use (what it did not cost)' }),
     Object.freeze({ id: 'vibes-from-balance', match: 'purchase:vibes_from_balance', site: 'billing', text: 'for buying Vibes with your Balance' }),
     Object.freeze({ id: 'vibes-bought', match: 'purchase:vibes', site: 'billing', text: 'for buying Vibes' }),
     Object.freeze({ id: 'store-purchase', match: 'purchase:store', site: 'inventory', subject: 'item', text: 'for buying {name}', fallback: 'an item' }),

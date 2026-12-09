@@ -232,6 +232,8 @@ function loadConfig(env = process.env) {
             leaseSeconds: Math.max(1, Math.min(86400, int(env.BILLING_INFERENCE_LEASE_SECONDS, 300))),
             // Background sweeper interval for expired holds (0 = off, default off until the subledger is enabled).
             sweepIntervalMs: int(env.BILLING_INFERENCE_SWEEP_MS, 0),
+            // D13: a person's metered calls are held from their Vibes (ops/credits.js, the float). On unless set to 0.
+            vibesFloat: env.BILLING_VIBES_FLOAT !== '0',
         },
 
         // D12 `billing.vibes`: Vibes Pay limits and Get Vibes with Balance. The defaults are closed; the store in

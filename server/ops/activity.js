@@ -41,6 +41,8 @@ function modelOf(attempt) {
 function keyOf(t, m) {
     if (t.type === 'credit' && m.credit === 'settle') return 'credit:settle';
     if (t.type === 'credit' && m.credit === 'topup') return 'credit:topup';
+    if (t.type === 'credit' && m.credit === 'vibes_fund') return 'credit:vibes_fund';
+    if (t.type === 'credit' && m.credit === 'vibes_sweep') return 'credit:vibes_sweep';
     if (t.type === 'purchase' && m.balance === 'vibes_from_balance') return 'purchase:vibes_from_balance';
     if (t.type === 'purchase' && m.store_purchase) return 'purchase:store';
     if (t.type === 'purchase' && (m.vibes_charge || m.vibes_charge_id || m.charge === 'vibes_pay' || m.app_name)) return 'purchase:app';
