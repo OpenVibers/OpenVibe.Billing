@@ -704,6 +704,7 @@ async function findSettlement(db, { holdId, id } = {}) {
 }
 
 module.exports = {
+    fundFromVibes, vibesFloatOn,
     memberGrant, memberLapse, memberLeft,
     createHold, extendHold, settleHold, releaseHold, sweepExpired, sandboxGrant, statement,
     findHold, findSettlement, computeCharge, available, topupTerms, A_INF, CURRENCY, NANO_PER_CENT,
