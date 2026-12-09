@@ -30,6 +30,7 @@ const usage = require('../ops/usage');
 const promo = require('../ops/promo');
 const rating = require('../ops/rating');
 const priceBook = require('../ops/price-book');
+const promotions = require('../ops/promotions');
 const founders = require('../ops/founders');
 const memberships = require('../ops/memberships');
 const tiers = require('../ops/tiers');
@@ -82,7 +83,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     // Every price OpenVibe charges, with its history and the rule (the owner, 12-08: locked prices, shown openly).
     r.get('/prices', wrap(async (req, res) => {
         res.set('Cache-Control', 'public, max-age=300');
-        res.json({ rule: priceBook.RULE, current: await priceBook.current(db, ctx.now()), history: await priceBook.history(db) });
+        res.json({ rule: priceBook.RULE, current: await priceBook.current(db, ctx.now()), history: await priceBook.history(db), promotions: await promotions.running(db, ctx.now()) });
     }));
 
     // ── Founders (the owner, 12-07): the first 100 streamers keep 100 % for a year ─────
@@ -104,7 +105,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const b = req.body || {};
         const subject = userSubject(b.subject, 'subject');
         await assertion.person(req, subject);
-        const out = await memberships.join(ctx, { subject, plan: String(b.plan || ''), idempotencyKey: req.idempotencyKey, actor: actorOf(req) });
+        const out = await memberships.join(ctx, { subject, plan: String(b.plan || ''), idempotencyKey: req.idempotencyKey, actor: actorOf(req), site: typeof b.site === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(b.site) ? b.site : null });
         res.status(out.replay ? 200 : 201).json({ membership: out.membership, ...(out.txn ? txnOut(out.txn) : {}) });
     }, limits.budget('billing.subscription.create', person('subject'))));
     r.post('/memberships/cancel', ...write(CAP.subscription, async (req, res) => {
@@ -503,6 +504,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     // before it keeps the lower of the two (ops/price-book.js).
     r.post('/admin/prices', ...write(CAP.admin, async (req, res) => {
         res.status(201).json({ price: await priceBook.add(db, req.body, actorOf(req).principal || 'owner', ctx.now()) });
+    }));
+    // A promotion (ops/promotions.js): one item, per site, with an end; it lowers the person's price and is its own
+    // receipt line. Ending one early keeps its row.
+    r.post('/admin/promotions', ...write(CAP.admin, async (req, res) => {
+        res.status(201).json({ promotion: await promotions.add(db, req.body, actorOf(req).principal || 'owner', ctx.now()) });
+    }));
+    r.post('/admin/promotions/:id/end', ...write(CAP.admin, async (req, res) => {
+        res.json({ promotion: await promotions.end(db, req.params.id, ctx.now()) });
     }));
     // Usage rating (ops/rating.js): one pass now, the same as the background sweep; rating is idempotent per reading.
     r.post('/admin/rate', auth.needs(CAP.admin), notFrozen, wrap(async (req, res) => {

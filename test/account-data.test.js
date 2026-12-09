@@ -43,6 +43,7 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
                     "account_data_events": "the ledger of requests itself: which export and deletion Billing applied",
                     "config_snapshots": "the owner-settings journal: the acting operator and key names, a configuration history rather than the account's own data",
                     "price_book": "the public price list: created_by is the operator who set a price, not a customer's record",
+                    "promotions": "the owner's promotions: created_by is the operator who set one; a list audience's ids are taken out on erase (ops/promotions.js forget)",
                 },
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);

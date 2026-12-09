@@ -75,6 +75,8 @@ function create({ db, log = console } = {}) {
         extraExport: async (d, subject) => [{ name: 'balances.json', content: await balances(d, subject) }],
         // Accounts stay (the ledger points at them): counted as retained with the other money records.
         extraErase: async (t, subjects, counts) => {
+            // A promotion's list audience names people: an erased account leaves every list (ops/promotions.js).
+            counts.add(counts.erased, 'promotion_audiences', await require('./ops/promotions').forget(t, subjects));
             for (const subject of subjects) {
                 counts.add(counts.retained, 'accounts', Number(await t.value('SELECT COUNT(*)::int FROM accounts WHERE owner_subject IN ($1, $2)', [subject, `user:${subject}`])) || 0);
             }

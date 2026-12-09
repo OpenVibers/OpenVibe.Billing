@@ -182,6 +182,8 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
 
     // ── Membership (12-08; the owner's 12-07 §10): what the wallet's Membership sheet reads and does ─────
     // The person's membership now, and both plans at their own price (locked like every price, ops/price-book.js).
+    // Where a membership is joined from (a site name like live), for a promotion offered there; anything else is none.
+    const siteOf = (v) => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v) ? v : null);
     const PERKS = {
         plus: ['100 GB of storage', 'Restream to 5 places', 'Your look: name colors, marks, 5 emote slots', 'AI credit every month', 'A short name and your own address'],
         pro: ['Everything in Plus', '250 GB of storage', 'Restream to every place', 'Global emotes everyone can use', 'More AI credit, open models at cost', 'Up to 10 own addresses'],
@@ -192,8 +194,14 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
             const now = ctx.now();
             const plans = [];
             for (const plan of memberships.PLANS) {
-                const cents = await memberships.priceCentsFor(ctx.db, s, plan, now).catch(() => null);
-                if (cents != null) plans.push({ plan, price_cents: cents, vibes: ctx.rates.bitsForValueCents(cents) / 100, per: 'month', perks: PERKS[plan] });
+                const price = await memberships.priceFor(ctx.db, s, plan, now, { site: siteOf(req.query.site) }).catch(() => null);
+                if (price) {
+                    plans.push({
+                        plan, price_cents: price.cents, vibes: ctx.rates.bitsForValueCents(price.cents) / 100, per: 'month', perks: PERKS[plan],
+                        // A running promotion (ops/promotions.js): the price before it, and what it is and when it ends.
+                        ...(price.promotion ? { full_price_cents: price.full_cents, promotion: { title: price.promotion.title, percent_off: price.promotion.percent_off, ends_at: price.promotion.ends_at } } : {}),
+                    });
+                }
             }
             return res.json({ membership: await memberships.of(ctx.db, s, now), plans, credit_bits: await balance(ctx.db, A.credit(s)),
                 // The membership's AI credit left this period (nano-USD; 1.00 Vibes is $1), spent before your Vibes.
@@ -207,7 +215,7 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
             const b = req.body || {};
             const key = String(b.idempotency_key || '');
             if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) return problem(res, 422, 'billing.invalid_input', 'idempotency_key is required (8-128 of A-Z a-z 0-9 . _ : -)');
-            const out = await memberships.join(ctx, { subject: req.person.subject, plan: String(b.plan || ''), idempotencyKey: `me-membership:${req.person.subject}:${key}`, actor: { principal: req.person.subject } });
+            const out = await memberships.join(ctx, { subject: req.person.subject, plan: String(b.plan || ''), idempotencyKey: `me-membership:${req.person.subject}:${key}`, actor: { principal: req.person.subject }, site: siteOf(b.site) });
             return res.status(out.replay ? 200 : 201).json({ membership: out.membership });
         } catch (e) {
             return failure(req, res, e, 'the membership could not be started');
