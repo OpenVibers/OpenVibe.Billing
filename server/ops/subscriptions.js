@@ -32,6 +32,8 @@ const KIND = 'channel_subscription';
 
 function parse(row) { return row ? { ...row, auto_renew: !!row.auto_renew, cancel_at_period_end: !!row.cancel_at_period_end, renewal_attempts: Number(row.renewal_attempts) || 0 } : null; }
 async function find(db, id) { return parse(await db.prepare('SELECT * FROM subscriptions WHERE id = ?').get(id)); }
+const founders = require('./founders');
+
 async function findPair(db, subscriber, streamer) { return parse(await db.prepare('SELECT * FROM subscriptions WHERE subscriber = ? AND streamer = ?').get(subscriber, streamer)); }
 async function findByProviderRef(db, provider, ref) { return ref ? parse(await db.prepare('SELECT * FROM subscriptions WHERE provider = ? AND provider_ref = ?').get(provider, ref)) : null; }
 
@@ -119,12 +121,14 @@ async function pay(ctx, input) {
         let provider = 'credit';
         let meta;
         let route = null;
+        // A founder (the first 100 streamers, for a year) keeps the whole subscription (ops/founders.js).
+        const founder = await founders.activeFounder(db, streamer, ms);
         if (input.source === 'credit') {
             const cost = rates.bitsForValueCents(priceCents);
-            const share = Math.min(cost, rates.subShareBits(priceCents));
+            const share = founder ? cost : Math.min(cost, rates.subShareBits(priceCents));
             await requireFunds(db, A.credit(subscriber), cost, 'credit');
             entries = [entry(A.credit(subscriber), -cost), entry(A.payable(streamer), share), entry(A.revenue('vibes-bits'), cost - share)];
-            meta = { source: 'credit', tier, price_cents: priceCents, cost_bits: cost, share_bits: share, sub_share_pct: rates.subSharePct };
+            meta = { source: 'credit', tier, price_cents: priceCents, cost_bits: cost, share_bits: share, sub_share_pct: founder ? 100 : rates.subSharePct, ...(founder ? { founder: true } : {}) };
         } else if (input.source === 'receipt' && r) {
             provider = r.provider;
             route = r.route || null;
@@ -135,9 +139,9 @@ async function pay(ctx, input) {
                 meta = { source: 'external', tier, route, paid_cents: paid, external: true };
             } else {
                 const base = Math.max(0, paid - fee);
-                const share = rates.subShareBits(base);
+                const share = founder ? rates.bitsForValueCents(base) : rates.subShareBits(base);
                 entries = receiptEntries(rates, { provider, paidCents: paid, bits: share, target: A.payable(streamer) });
-                meta = { source: 'receipt', tier, route, paid_cents: paid, fee_cents: fee, share_base_cents: base, share_bits: share, sub_share_pct: rates.subSharePct };
+                meta = { source: 'receipt', tier, route, paid_cents: paid, fee_cents: fee, share_base_cents: base, share_bits: share, sub_share_pct: founder ? 100 : rates.subSharePct, ...(founder ? { founder: true } : {}) };
             }
         } else {
             fail(422, 'billing.invalid_input', "source must be 'credit' or 'receipt' (with a receipt)");
