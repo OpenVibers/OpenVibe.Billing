@@ -31,6 +31,7 @@ const promo = require('../ops/promo');
 const rating = require('../ops/rating');
 const priceBook = require('../ops/price-book');
 const founders = require('../ops/founders');
+const memberships = require('../ops/memberships');
 const tiers = require('../ops/tiers');
 const { stats } = require('../ops/stats');
 const vibes = require('../ops/vibes');
@@ -94,6 +95,27 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     r.get('/founders/:subject', ...read([CAP.subscription, CAP.entitlement], async (req, res) => {
         const row = await founders.activeFounder(db, pathSubject(req.params.subject), ctx.now());
         res.json({ founder: founders.present(row), seats: await founders.counts(db) });
+    }));
+
+    // ── Memberships (the owner, 12-07 §10): Plus and Pro, paid in Vibes into OpenVibe's revenue ─────
+    // A service acting for the person (the wallet on Network or Live) joins and cancels; every service reads the
+    // 'membership' entitlement it already checks (GET /entitlements/:subject).
+    r.post('/memberships', ...write(CAP.subscription, async (req, res) => {
+        const b = req.body || {};
+        const subject = userSubject(b.subject, 'subject');
+        await assertion.person(req, subject);
+        const out = await memberships.join(ctx, { subject, plan: String(b.plan || ''), idempotencyKey: req.idempotencyKey, actor: actorOf(req) });
+        res.status(out.replay ? 200 : 201).json({ membership: out.membership, ...(out.txn ? txnOut(out.txn) : {}) });
+    }, limits.budget('billing.subscription.create', person('subject'))));
+    r.post('/memberships/cancel', ...write(CAP.subscription, async (req, res) => {
+        const subject = userSubject((req.body || {}).subject, 'subject');
+        await assertion.person(req, subject);
+        res.json(await memberships.cancel(ctx, { subject }));
+    }));
+    r.get('/memberships/:subject', ...read([CAP.subscription, CAP.entitlement], async (req, res) => {
+        const subject = pathSubject(req.params.subject);
+        const prices = { plus: await memberships.priceCentsFor(db, subject, 'plus', ctx.now()).catch(() => null), pro: await memberships.priceCentsFor(db, subject, 'pro', ctx.now()).catch(() => null) };
+        res.json({ membership: await memberships.of(db, subject, ctx.now()), prices_cents: prices });
     }));
 
     // ── Rates (public: prices the UI shows) ──────────────────
@@ -307,7 +329,11 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const subject = pathSubject(req.params.subject);
         await assertion.person(req, subject);
         if (req.query.streamer) return res.json(await subscriptions.entitlement(db, subject, pathSubject(req.query.streamer), ctx.now()));
-        return res.json({ subject: { type: 'user', id: subject }, entitlements: await subscriptions.activeEntitlements(db, subject, ctx.now()) });
+        // A membership (12-08) is one more entitlement every service reads here: kind 'membership', scope = the plan.
+        const member = await memberships.of(db, subject, ctx.now());
+        const list = await subscriptions.activeEntitlements(db, subject, ctx.now());
+        if (member) list.push({ subject: { type: 'user', id: subject }, kind: 'membership', scope: member.plan, active: true, expires_at: member.period_end, auto_renew: member.auto_renew });
+        return res.json({ subject: { type: 'user', id: subject }, entitlements: list });
     }));
 
     // ── Balances and history ─────────────────────────────────

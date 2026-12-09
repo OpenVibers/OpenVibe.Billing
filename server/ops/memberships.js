@@ -1,0 +1,141 @@
+'use strict';
+/**
+ * Memberships (migrations/0021; the owner's decision of 2026-12-07 §10; design ~/Claude/Notes/plan-memberships-1208.md).
+ *
+ *   join(ctx, { subject, plan, idempotencyKey, actor })   one period paid in Vibes (user_credit → platform revenue,
+ *        never a creator), at the person's price from the price book (the prices when they joined are the most they
+ *        pay); an entitlement of kind 'membership', scope = the plan, for the period. A member who joins again extends
+ *        from their period's end; a change of plan starts the new plan now and ends the old one.
+ *   cancel(ctx, { subject })          no renewal; the membership stays until its period ends
+ *   sweep(ctx)                        renews what is due (auto_renew) from Vibes, or lets it expire
+ *   of(db, subject, nowMs)            the person's membership now, or null
+ */
+const { post, requireFunds, money, prefixedId } = require('../ledger');
+const { A, BITS, entry, fail } = require('./common');
+const priceBook = require('./price-book');
+
+const PLANS = ['plus', 'pro'];
+const PERIOD_DAYS = 30;
+const DAY = 86_400_000;
+const KIND = 'membership';
+const iso = (ms) => new Date(ms).toISOString();
+
+function present(row, nowMs) {
+    if (!row) return null;
+    return {
+        id: row.id, plan: row.plan, status: row.status, auto_renew: Boolean(row.auto_renew),
+        period_start: row.period_start, period_end: row.period_end, price_cents: Number(row.price_cents),
+        active: (row.status === 'active' || row.status === 'cancelled') && Date.parse(row.period_end) > nowMs,
+    };
+}
+
+async function openOf(db, subject) {
+    return db.prepare("SELECT * FROM memberships WHERE subject = ? AND status IN ('active', 'cancelled') ORDER BY created_at DESC LIMIT 1").get(subject);
+}
+
+async function of(db, subject, nowMs) {
+    const row = await openOf(db, subject);
+    const p = present(row, nowMs);
+    return p && p.active ? p : null;
+}
+
+/** The person's monthly price for a plan, in cents, from the price book (their locked price if it is lower). */
+async function priceCentsFor(db, subject, plan, nowMs) {
+    const mine = await priceBook.forSubject(db, subject, { nowMs });
+    const row = mine.prices.find((p) => p.item === `membership.${plan}` && p.kind === 'unit_price_nano');
+    if (!row) fail(503, 'billing.plan_unavailable', `the ${plan} membership has no price yet`);
+    return Math.ceil(Number(BigInt(row.value)) / 1e7);
+}
+
+/** One period of a plan, paid from the person's Vibes. */
+async function charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal }) {
+    const { db, rates } = ctx;
+    const priceCents = await priceCentsFor(db, subject, plan, ctx.now());
+    const bits = rates.bitsForValueCents(priceCents);
+    await requireFunds(db, A.credit(subject), bits, 'credit');
+    const end = start + PERIOD_DAYS * DAY;
+    const { txn } = await post(ctx, {
+        type: 'subscription',
+        idempotencyKey,
+        // A membership is a subscription to OpenVibe itself: the Vibes go to OpenVibe's revenue, never to a creator.
+        entries: [entry(A.credit(subject), -bits), entry(A.revenue(BITS), bits)],
+        actor,
+        fromSubject: subject,
+        toSubject: null,
+        metadata: { kind: KIND, plan, price_cents: priceCents, cost_bits: bits, renewal: Boolean(renewal), period_start: iso(start), period_end: iso(end), rates: rates.snapshot() },
+    });
+    return { txn, priceCents, end };
+}
+
+async function grantEntitlement(db, subject, plan, start, end, txnId, nowMs) {
+    await db.prepare(`INSERT INTO entitlements (id, subject, kind, scope, subscription_id, starts_at, ends_at, source_txn, created_at)
+        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`).run(prefixedId('ent', nowMs), subject, KIND, plan, iso(start), iso(end), txnId, iso(nowMs));
+}
+
+async function join(ctx, { subject, plan, idempotencyKey, actor }) {
+    if (!PLANS.includes(plan)) fail(422, 'billing.invalid_input', `plan must be one of ${PLANS.join(', ')}`);
+    const { db } = ctx;
+    return await money(db, async () => {
+        const replay = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(idempotencyKey);
+        if (replay) return { membership: present(await openOf(db, subject), ctx.now()), replay: true };
+        const now = ctx.now();
+        const open = await openOf(db, subject);
+        const same = open && open.plan === plan && Date.parse(open.period_end) > now;
+        // The same plan again extends from the end of the period already paid; another plan starts now.
+        const start = same ? Date.parse(open.period_end) : now;
+        const { txn, priceCents, end } = await charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal: Boolean(same) });
+        if (open && !same) {
+            await db.prepare("UPDATE memberships SET status = 'expired', auto_renew = false, updated_at = ? WHERE id = ?").run(iso(now), open.id);
+            await db.prepare("UPDATE entitlements SET ends_at = ? WHERE subject = ? AND kind = ? AND scope = ? AND ends_at > ? AND revoked_at IS NULL").run(iso(now), subject, KIND, open.plan, iso(now));
+        }
+        let row;
+        if (same) {
+            await db.prepare("UPDATE memberships SET status = 'active', auto_renew = true, cancelled_at = NULL, period_end = ?, price_cents = ?, last_txn = ?, updated_at = ? WHERE id = ?")
+                .run(iso(end), priceCents, txn.id, iso(now), open.id);
+            row = await db.prepare('SELECT * FROM memberships WHERE id = ?').get(open.id);
+        } else {
+            row = await db.prepare(`INSERT INTO memberships (id, subject, plan, status, auto_renew, period_start, period_end, price_cents, last_txn, created_at, updated_at)
+                VALUES (?, ?, ?, 'active', true, ?, ?, ?, ?, ?, ?) RETURNING *`).get(prefixedId('mbr', now), subject, plan, iso(start), iso(end), priceCents, txn.id, iso(now), iso(now));
+        }
+        await grantEntitlement(db, subject, plan, start, end, txn.id, now);
+        return { membership: present(row, now), txn, replay: false };
+    });
+}
+
+async function cancel(ctx, { subject }) {
+    const { db } = ctx;
+    const now = ctx.now();
+    const open = await openOf(db, subject);
+    if (!open) fail(404, 'billing.not_found', 'no membership to cancel');
+    await db.prepare("UPDATE memberships SET status = 'cancelled', auto_renew = false, cancelled_at = ?, updated_at = ? WHERE id = ?").run(iso(now), iso(now), open.id);
+    return { membership: present(await db.prepare('SELECT * FROM memberships WHERE id = ?').get(open.id), now) };
+}
+
+/** Renew what is due from Vibes; a member without enough Vibes, or who cancelled, ends at the period's end. */
+async function sweep(ctx, { limit = 200 } = {}) {
+    const { db } = ctx;
+    const now = ctx.now();
+    const out = { renewed: [], expired: [] };
+    const due = await db.prepare("SELECT * FROM memberships WHERE status IN ('active', 'cancelled') AND period_end <= ? ORDER BY period_end LIMIT ?").all(iso(now), limit);
+    for (const m of due) {
+        if (m.status === 'active' && m.auto_renew) {
+            try {
+                await money(db, async () => {
+                    const start = Date.parse(m.period_end);
+                    const { txn, priceCents, end } = await charge(ctx, { subject: m.subject, plan: m.plan, idempotencyKey: `membership-renew:${m.id}:${m.period_end}`, actor: { principal: 'billing:sweep' }, start, renewal: true });
+                    await db.prepare('UPDATE memberships SET period_end = ?, price_cents = ?, last_txn = ?, updated_at = ? WHERE id = ?').run(iso(end), priceCents, txn.id, iso(now), m.id);
+                    await grantEntitlement(db, m.subject, m.plan, start, end, txn.id, now);
+                });
+                out.renewed.push(m.id);
+                continue;
+            } catch (err) {
+                // Not enough Vibes (or a price gone): the membership ends; nothing is owed.
+            }
+        }
+        await db.prepare("UPDATE memberships SET status = 'expired', auto_renew = false, updated_at = ? WHERE id = ?").run(iso(now), m.id);
+        out.expired.push(m.id);
+    }
+    return out;
+}
+
+module.exports = { join, cancel, sweep, of, present, priceCentsFor, PLANS, PERIOD_DAYS, KIND };
