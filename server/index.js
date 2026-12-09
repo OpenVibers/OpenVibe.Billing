@@ -40,6 +40,9 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
             if (await isFrozen(ctx.db)) return;
             const out = await subscriptions.sweep(ctx);
             if (out.renewed.length || out.expired.length || out.canceled.length || out.past_due.length) console.log(`[Billing] subscription sweep: ${out.renewed.length} renewed, ${out.past_due.length} past due, ${out.expired.length} expired, ${out.canceled.length} canceled`);
+            // Memberships renew from Vibes on the same beat (ops/memberships.js).
+            const m = await require('./ops/memberships').sweep(ctx);
+            if (m.renewed.length || m.expired.length) console.log(`[Billing] membership sweep: ${m.renewed.length} renewed, ${m.expired.length} ended`);
         });
         if (config.jobs.reconcileIntervalMs > 0) {
             const reconcileNow = async () => await runScheduled(ctx, { keepDays: config.jobs.reconcileKeepDays });
