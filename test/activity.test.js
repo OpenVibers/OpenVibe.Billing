@@ -83,7 +83,13 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.ok(ai.detail.includes('1 request'), ai.detail);
         assert.strictEqual(ai.amount, '-104'); // 1000 input @ 1000/m = 1; 1000 output @ 3000/m = 3; +100 per request
         assert.ok(rows.every((x) => x.kind === 'balance' || x.kind === 'vibes'));
-        assert.strictEqual(rows.length, 8);
+        // D13: Vibes are the Balance. After the settle, the whole cents the Balance held free went back to Vibes:
+        // one transaction, two rows (the Balance out, the Vibes in), in plain words.
+        const back = byLabel('back from pay-as-you-go use (what it did not cost)');
+        assert.strictEqual(back.length, 2, JSON.stringify(back));
+        assert.deepStrictEqual(back.map((x) => x.kind).sort(), ['balance', 'vibes']);
+        assert.strictEqual(back.find((x) => x.kind === 'balance').amount, String(-BigInt(back.find((x) => x.kind === 'vibes').amount) * 10000000n));
+        assert.strictEqual(rows.length, 10);
     });
 
     await check('Get Vibes with Balance has two rows sharing the transaction id', async () => {

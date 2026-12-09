@@ -93,6 +93,54 @@ const nano = (v, field) => {
 
 const nanoNonNeg = nano;
 
+
+// ── Vibes ARE the Balance (D13; the owner 12-04: "combine vibes with balance … 1-to-1 … $1 = 1.00 vibes", and 12-09:
+// "account balance is called vibes basically, they're the same") ──
+// A person has one money account: their Vibes (user_credit, bits; 1 bit = 1 cent of value, 100 bits = $1.00). Their
+// nano-USD usd_credit is only the float a metered call (AI, Computer, GPU) is held from: a hold that needs more than
+// the float has takes whole cents from their Vibes at par, and after a settle, a release or an expiry what the float
+// holds free in whole cents goes back to their Vibes. Only the sub-cent remainder stays in the float, for the next
+// call. Both moves are one 'credit' transaction through fx_conversion (bits and nano), checked by reconcile.js
+// (fx.mirror: nano = -bits x 10,000,000). Projects and sandbox holds are untouched. BILLING_VIBES_FLOAT=0 turns it off.
+const NANO_PER_BIT = 10_000_000n;
+const fxNano = () => ({ kind: 'fx_conversion', owner: null, currency: CURRENCY });
+const vibesFloatOn = (config) => !(config && config.credits && config.credits.vibesFloat === false);
+
+/** Take whole cents from the person's Vibes into their float, enough to cover `shortNano`. → false when they lack it. */
+async function fundFromVibes(ctx, subjectId, shortNano, key) {
+    if (shortNano <= 0n) return true;
+    const bits = (shortNano + NANO_PER_BIT - 1n) / NANO_PER_BIT;
+    const have = await balance(ctx.db, A.credit(subjectId));
+    if (BigInt(have) < bits) return false;
+    const n = Number(bits);
+    await post(ctx, {
+        type: 'credit', idempotencyKey: `credit:vibes-fund:${key}`, actor: ACTOR, fromSubject: subjectId, toSubject: subjectId,
+        entries: [entry(A.credit(subjectId), -n), entry(A.fxBits(), n), entry(fxNano(), -(bits * NANO_PER_BIT)), entry(A_INF.credit(subjectId, null), bits * NANO_PER_BIT)],
+        metadata: { credit: 'vibes_fund', rates: { bits_per_usd: 100 }, bits: n, nano_usd: String(bits * NANO_PER_BIT) },
+    });
+    return true;
+}
+
+/** Give the float's free whole cents back to the person's Vibes (after a settle, a release or an expiry). */
+async function sweepToVibes(ctx, subjectId, key) {
+    const row = await ctx.db.prepare(`SELECT id FROM accounts WHERE kind = 'usd_credit' AND owner_subject = ? AND currency = 'nano-usd'`).get(`user:${subjectId}`);
+    if (!row) return 0;
+    const free = await available(ctx.db, row.id);
+    const bits = free > 0n ? free / NANO_PER_BIT : 0n;
+    if (bits <= 0n) return 0;
+    const n = Number(bits);
+    await post(ctx, {
+        type: 'credit', idempotencyKey: `credit:vibes-sweep:${key}`, actor: ACTOR, fromSubject: subjectId, toSubject: subjectId,
+        entries: [entry(A_INF.credit(subjectId, null), -(bits * NANO_PER_BIT)), entry(fxNano(), bits * NANO_PER_BIT), entry(A.fxBits(), -n), entry(A.credit(subjectId), n)],
+        metadata: { credit: 'vibes_sweep', rates: { bits_per_usd: 100 }, bits: n, nano_usd: String(bits * NANO_PER_BIT) },
+    });
+    return n;
+}
+
+/** A personal, real hold's subject (the float applies to it), else null. */
+const floatSubject = (config, hold) => (vibesFloatOn(config) && hold && !hold.project_id && (hold.subject_type || 'user') === 'user'
+    && /^usr_/.test(String(hold.subject)) ? String(hold.subject) : null);
+
 const APP_ID_RE = /^app_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PROJECT_ID_RE = /^prj_[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -234,8 +282,15 @@ async function createHold(ctx, input) {
             if (raced.request_fingerprint !== fingerprint) fail(409, 'billing.hold_key_reused', 'the same idempotency_key with a different fingerprint is already used');
             return { hold: presentHold(raced, await available(db, raced.account_id)), replay: true };
         }
-        const avail = await available(db, accountId);
-        if (avail < maxNano) fail(402, 'billing.insufficient_funds', `insufficient ${sandbox ? 'sandbox ' : ''}Balance: ${avail} < ${maxNano} nano-USD`, { available: String(avail), required: String(maxNano) });
+        let avail = await available(db, accountId);
+        const fromVibes = !sandbox && !projectId && subject.type === 'user' && vibesFloatOn(config);
+        if (avail < maxNano && fromVibes) {
+            if (await fundFromVibes(ctx, subject.id, maxNano - avail, `hold:${idempotencyKey}`)) avail = await available(db, accountId);
+        }
+        if (avail < maxNano) {
+            if (fromVibes) fail(402, 'billing.insufficient_funds', `not enough Vibes for this: it needs up to ${maxNano} nano-USD and ${avail} is free`, { available: String(avail), required: String(maxNano) });
+            fail(402, 'billing.insufficient_funds', `insufficient ${sandbox ? 'sandbox ' : ''}Balance: ${avail} < ${maxNano} nano-USD`, { available: String(avail), required: String(maxNano) });
+        }
 
         const holdId = prefixedId('hld', now);
         const leaseExpires = iso(now + leaseSeconds * 1000);
@@ -267,7 +322,12 @@ async function extendHold(ctx, input) {
         if (TERMINAL_STATUSES.includes(hold.status)) fail(409, 'billing.hold_terminal', `hold ${holdId} is already ${hold.status}`);
 
         await db.prepare('SELECT 1 FROM accounts WHERE id = ? FOR UPDATE').get(hold.account_id);
-        const avail = await available(db, hold.account_id);
+        let avail = await available(db, hold.account_id);
+        // A longer call takes the extra from the person's Vibes (D13), like the hold did.
+        const vibesOwner = (await kindOf(db, hold.account_id)) === 'usd_credit' ? floatSubject(config, hold) : null;
+        if (avail < addNano && vibesOwner && await fundFromVibes(ctx, vibesOwner, addNano - avail, `extend:${holdId}:${String(hold.held_nano_usd)}`)) {
+            avail = await available(db, hold.account_id);
+        }
         if (avail < addNano) fail(402, 'billing.insufficient_funds', `cannot extend hold: ${avail} < ${addNano} nano-USD available`, { available: String(avail), required: String(addNano) });
 
         const newHeld = BigInt(String(hold.held_nano_usd)) + addNano;
@@ -350,6 +410,12 @@ async function settleHold(ctx, input) {
         // billable usage is never silently lost and the balance never goes negative.
         let collected = charge;
         let shortfall = 0n;
+        const vibesOwner = (await kindOf(db, hold.account_id)) === 'usd_credit' ? floatSubject(config, hold) : null;
+        if (charge > held && vibesOwner) {
+            // Usage past the hold comes from the person's Vibes first (D13), before anything counts as a shortfall.
+            const free = await available(db, hold.account_id);
+            if (charge - held > free) await fundFromVibes(ctx, vibesOwner, charge - held - free, `settle:${idempotencyKey}`);
+        }
         if (charge > held) {
             const room = held + await available(db, hold.account_id);   // the account's other room (this hold excluded)
             if (charge > room) { collected = room; shortfall = charge - room; }
@@ -371,6 +437,8 @@ async function settleHold(ctx, input) {
         });
 
         await db.prepare(`UPDATE credit_holds SET status = 'settled', held_nano_usd = 0, updated_at = ?::timestamptz WHERE id = ?`).run(nowIso, holdId);
+        // What the float holds free in whole cents goes back to the person's Vibes (D13).
+        if (vibesOwner) await sweepToVibes(ctx, vibesOwner, `settle:${idempotencyKey}`);
         const row = await db.prepare(`INSERT INTO credit_settlements
             (id, hold_id, idempotency_key, subject, subject_type, project_id, account_id, charge_nano_usd, released_nano_usd, shortfall_nano_usd, journal_id, usage, retail, supply_cost_nano_usd, byok, attempts, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::timestamptz) RETURNING *`).get(
@@ -414,6 +482,8 @@ async function releaseHold(ctx, input) {
 
         const released = BigInt(String(hold.held_nano_usd));
         await db.prepare(`UPDATE credit_holds SET status = 'released', held_nano_usd = 0, updated_at = ?::timestamptz WHERE id = ?`).run(nowIso, holdId);
+        const vibesOwner = (await kindOf(db, hold.account_id)) === 'usd_credit' ? floatSubject(config, hold) : null;
+        if (vibesOwner) await sweepToVibes(ctx, vibesOwner, `release:${holdId}`);
         return { hold_id: holdId, released_nano_usd: String(released) };
     });
 }
@@ -426,11 +496,13 @@ async function sweepExpired(ctx) {
     if (!require('./common').creditsOpenFor(config)) return { released: 0 };
     if (await isFrozen(db)) return { released: 0, frozen: true };
     const nowIso = iso(ctx.now());
-    const due = await db.prepare(`SELECT id FROM credit_holds WHERE status IN ('active', 'extended') AND lease_expires_at <= ?::timestamptz ORDER BY lease_expires_at, id FOR UPDATE`).all(nowIso);
+    const due = await db.prepare(`SELECT id, subject, subject_type, project_id, account_id FROM credit_holds WHERE status IN ('active', 'extended') AND lease_expires_at <= ?::timestamptz ORDER BY lease_expires_at, id FOR UPDATE`).all(nowIso);
     let released = 0;
-    for (const { id } of due) {
-        await db.prepare(`UPDATE credit_holds SET status = 'expired', held_nano_usd = 0, updated_at = ?::timestamptz WHERE id = ? AND status IN ('active', 'extended')`).run(nowIso, id);
+    for (const h of due) {
+        await db.prepare(`UPDATE credit_holds SET status = 'expired', held_nano_usd = 0, updated_at = ?::timestamptz WHERE id = ? AND status IN ('active', 'extended')`).run(nowIso, h.id);
         released++;
+        const vibesOwner = (await kindOf(db, h.account_id)) === 'usd_credit' ? floatSubject(config, h) : null;
+        if (vibesOwner) await money(db, async () => { await sweepToVibes(ctx, vibesOwner, `expired:${h.id}`); });
     }
     return { released };
 }

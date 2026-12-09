@@ -10,9 +10,19 @@ let canonical = null;
 try { canonical = require('openvibe-contracts').moneyReasons || null; } catch { /* an older contract package: the copy below answers */ }
 const reasons = canonical || require('./reasons-list');
 
+/**
+ * Keys Billing declares before the contract's list carries them (D13, 12-09: Vibes are the Balance; a metered call is
+ * held from your Vibes and what it did not cost comes back). They move into openvibe-contracts' money reasons next.
+ */
+const LOCAL = Object.freeze({
+    'credit:vibes_fund': 'held for AI and other pay-as-you-go use',
+    'credit:vibes_sweep': 'back from pay-as-you-go use (what it did not cost)',
+});
+
 /** Log an undeclared key once per process: support can see it, a person never does. */
 const unknown = new Set();
 function describe(key, options) {
+    if (typeof key === 'string' && Object.prototype.hasOwnProperty.call(LOCAL, key)) return { key, text: LOCAL[key], subject: null, known: true };
     const d = reasons.describe(key, options);
     if (!d.known && d.key && !unknown.has(d.key)) {
         unknown.add(d.key);

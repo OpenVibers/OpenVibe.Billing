@@ -61,11 +61,15 @@ async function reconcile(ctx, { store = true, trigger = 'manual' } = {}) {
 
     const fxRows = await db.prepare(`SELECT t.id, json_extract(t.metadata, '$.rates.bits_per_usd')::float8 AS rate,
             SUM(CASE WHEN a.currency = 'vibes-bits' THEN e.amount ELSE 0 END)::bigint AS bits,
-            SUM(CASE WHEN a.currency = 'usd-cents' THEN e.amount ELSE 0 END)::bigint AS cents
+            SUM(CASE WHEN a.currency = 'usd-cents' THEN e.amount ELSE 0 END)::bigint AS cents,
+            SUM(CASE WHEN a.currency = 'nano-usd' THEN e.amount ELSE 0 END)::text AS nano
         FROM ledger_entries e JOIN accounts a ON a.id = e.account_id JOIN transactions t ON t.id = e.txn_id
         WHERE a.kind = 'fx_conversion' GROUP BY t.id`).all();
     const fxBad = fxRows.filter((r) => {
         const rate = Number(r.rate) || 100;
+        const nanoSum = BigInt(String(r.nano || '0'));
+        // D13 (ops/credits.js): Vibes to and from a person's metered float, at par: nano = -bits x 10,000,000.
+        if (nanoSum !== 0n) return Number(r.cents) !== 0 || nanoSum !== -(BigInt(r.bits) * (1_000_000_000n / BigInt(Math.round(rate))));
         const value = Math.round((Math.abs(r.bits) * 100) / rate);
         return r.cents !== (r.bits >= 0 ? -value : value);
     });
