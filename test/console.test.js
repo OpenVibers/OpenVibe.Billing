@@ -179,7 +179,7 @@ const DAY = 86_400_000;
     });
 
     await check('pages: staff only, server-rendered, no script, noindex, no-store, strict CSP', async () => {
-        for (const p of ['/', '/cashouts', '/cashouts?tab=paid', '/receipts', '/import-holds', '/reconciliation', '/freeze', '/audit']) {
+        for (const p of ['/', '/cashouts', '/cashouts?tab=paid', '/receipts', '/import-holds', '/reconciliation', '/promotions', '/freeze', '/audit']) {
             const r = await get(p, s);
             assert.strictEqual(r.status, 200, `${p}: ${r.status}`);
             assert.ok(!/<script/i.test(r.text), `${p} has no script`);
