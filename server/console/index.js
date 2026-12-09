@@ -55,6 +55,8 @@ const NOTICES = {
     denied: 'Cashout denied: the amount is back in the creator\'s payable.',
     already_denied: 'This cashout was already denied — nothing changed.',
     frozen: 'The economy is frozen.',
+    promotion_added: 'The promotion is saved.',
+    promotion_ended: 'The promotion has ended.',
     unfrozen: 'The economy is open again.',
     reprocessed: 'The receipt was reprocessed.',
     reconciled: 'Reconciliation finished.',
@@ -382,6 +384,50 @@ function consoleRouter({ ctx, adapters, keys, fetchImpl = globalThis.fetch }) {
         // As POST /api/v1/admin/freeze: deliveries stored while frozen are processed now, in order.
         const drained = on ? null : await providers.processPending(ctx, adapters);
         return res.redirect(303, `/freeze?done=${on ? 'frozen' : 'unfrozen'}${drained ? `&processed=${drained.processed || 0}` : ''}`);
+    }));
+
+    // ── Promotions (ops/promotions.js) ───────────────────────
+    const promotionsOps = require('../ops/promotions');
+    const priceBook = require('../ops/price-book');
+    // A datetime-local value has no zone: the console's times are UTC.
+    const utc = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t) ? `${t}:00Z` : t || null; };
+    const promoRows = async () => (await db.prepare('SELECT * FROM promotions ORDER BY created_at DESC, id DESC LIMIT 100').all()).map((row) => {
+        let size = 0;
+        try { size = JSON.parse(row.audience_list || '[]').length; } catch { size = 0; }
+        return { ...promotionsOps.present(row), list_size: size };
+    });
+    const promoPage = async (req, extra = {}) => pages.promotions({ ...await common(req), rows: await promoRows(), items: (await priceBook.current(db, ctx.now())).map((p) => p.item), nowMs: ctx.now(), notice: doneNotice(req), ...extra });
+    r.get('/promotions', needs(CAP.admin), wrap(async (req, res) => send(res, 200, await promoPage(req))));
+    r.post('/promotions', needs(CAP.admin), wrap(async (req, res) => {
+        const b = req.body || {};
+        const target = { type: 'promotion', id: 'new' };
+        let reason = null;
+        try { reason = text(b.reason, 'reason', 300); } catch { reason = null; }
+        const body = {
+            title: b.title, item: b.item, percent_off: Number(b.percent_off), site: b.site, audience: b.audience,
+            audience_list: String(b.audience_list || '').split(/[\s,]+/).filter(Boolean), starts_at: utc(b.starts_at), ends_at: utc(b.ends_at),
+        };
+        try {
+            const promo = await promotionsOps.add(db, body, req.staff.subject, ctx.now());
+            await record(req, { action: 'promotion.add', target: { type: 'promotion', id: promo.id }, reason, detail: { item: promo.item, percent_off: promo.percent_off, site: promo.site, audience: promo.audience, ends_at: promo.ends_at } });
+            return res.redirect(303, '/promotions?done=promotion_added');
+        } catch (e) {
+            if (!(e instanceof BillingError)) throw e;
+            await record(req, { action: 'promotion.add', target, outcome: 'refused', reason, detail: { code: e.code } });
+            return send(res, e.status || 422, await promoPage(req, { error: e.detail || e.message, values: b }));
+        }
+    }));
+    r.post('/promotions/:id/end', needs(CAP.admin), wrap(async (req, res) => {
+        const id = String(req.params.id).slice(0, 80);
+        try {
+            const promo = await promotionsOps.end(db, id, ctx.now());
+            await record(req, { action: 'promotion.end', target: { type: 'promotion', id: promo.id } });
+            return res.redirect(303, '/promotions?done=promotion_ended');
+        } catch (e) {
+            if (!(e instanceof BillingError)) throw e;
+            await record(req, { action: 'promotion.end', target: { type: 'promotion', id }, outcome: 'refused', detail: { code: e.code } });
+            return send(res, e.status || 422, await promoPage(req, { error: e.detail || e.message }));
+        }
     }));
 
     r.get('/audit', needs(CAP.admin), async (req, res) => send(res, 200, pages.audit({ ...await common(req), rows: await audit.list(db) })));

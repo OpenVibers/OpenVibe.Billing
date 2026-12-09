@@ -79,7 +79,7 @@ const okBad = (ok, yes = 'OK', no = 'FAILED') => (ok ? html`<span class="ok">${y
 
 const NAV = [
     ['/', 'Dashboard', 'dashboard'], ['/cashouts', 'Cashouts', 'cashouts'], ['/receipts', 'Receipts to review', 'receipts'],
-    ['/import-holds', 'Import holds', 'holds'], ['/reconciliation', 'Reconciliation', 'reconciliation'], ['/freeze', 'Freeze', 'freeze'], ['/audit', 'Audit log', 'audit'],
+    ['/import-holds', 'Import holds', 'holds'], ['/reconciliation', 'Reconciliation', 'reconciliation'], ['/promotions', 'Promotions', 'promotions'], ['/freeze', 'Freeze', 'freeze'], ['/audit', 'Audit log', 'audit'],
 ];
 
 // What shipped on OpenVibe.Billing: the network changelog's newest entry, rendered here as plain HTML
@@ -285,6 +285,36 @@ ${state.frozen ? html`<dt>Reason</dt><dd>${state.reason || '—'}</dd><dt>Since<
     });
 }
 
+/**
+ * Promotions (ops/promotions.js; the owner, 12-08): what runs and what ran, End on a running one, and the form to add
+ * one. Times are UTC. Every one has an end; free stays a promo allowance; a promotion never raises a price.
+ */
+function promotions({ staff, csrf, frozen, rows, items, nowMs, notice, error, values = {} }) {
+    const state = (p) => (Date.parse(p.starts_at) > nowMs ? 'starts later' : Date.parse(p.ends_at) > nowMs ? 'running' : 'ended');
+    const who = (p) => (p.audience === 'list' ? `a list of ${p.list_size}` : p.audience);
+    const v = (k, d = '') => (values[k] == null ? d : values[k]);
+    return layout({
+        title: 'Promotions', section: 'promotions', staff, csrf, frozen, notice, error, body: html`<h1>Promotions</h1>
+<p class="muted">A promotion takes a percentage off one price for a while, on one site or every site, after each person's locked price. It never raises a price, shows as its own line on the receipt, and is listed on <a href="/prices">/prices</a> while it runs. Times are UTC.</p>
+${rows.length ? html`<div class="tablewrap"><table><thead><tr><th>Promotion</th><th>Off</th><th>Item</th><th>Site</th><th>For</th><th>From</th><th>Until</th><th>State</th><th></th></tr></thead><tbody>
+${rows.map((p) => html`<tr><td>${p.title}</td><td>${p.percent_off} %</td><td><code>${p.item}</code></td><td>${p.site === '*' ? 'every site' : p.site}</td><td>${who(p)}</td><td>${when(p.starts_at)}</td><td>${when(p.ends_at)}</td><td>${state(p)}</td>
+<td>${state(p) === 'ended' ? '' : html`<form method="post" action="/promotions/${p.id}/end"><input type="hidden" name="_csrf" value="${csrf}"><button class="danger" type="submit">End now</button></form>`}</td></tr>`)}
+</tbody></table></div>` : html`<div class="card muted">No promotions yet.</div>`}
+<h2>Add a promotion</h2>
+<form class="stack" method="post" action="/promotions"><input type="hidden" name="_csrf" value="${csrf}">
+<label>Receipt line (what people read)<input name="title" maxlength="120" required value="${v('title')}" placeholder="Launch week"></label>
+<label>Price it lowers<select name="item">${items.map((i) => html`<option value="${i}"${i === v('item') ? html` selected` : ''}>${i}</option>`)}</select></label>
+<label>Percent off (1-99)<input name="percent_off" type="number" min="1" max="99" required value="${v('percent_off')}"></label>
+<label>Site (a site name like live, or * for every site)<input name="site" maxlength="40" value="${v('site', '*')}"></label>
+<label>For<select name="audience">${['everyone', 'members', 'list'].map((a) => html`<option value="${a}"${a === v('audience', 'everyone') ? html` selected` : ''}>${a === 'list' ? 'a list of people' : a === 'members' ? 'Plus and Pro members' : 'everyone'}</option>`)}</select></label>
+<label>The list (usr_ ids, one per line; only for a list)<textarea name="audience_list" maxlength="40000">${v('audience_list')}</textarea></label>
+<label>Starts (UTC; empty is now)<input name="starts_at" type="datetime-local" value="${v('starts_at')}"></label>
+<label>Ends (UTC, required)<input name="ends_at" type="datetime-local" required value="${v('ends_at')}"></label>
+<label>Reason (recorded)<textarea name="reason" maxlength="300">${v('reason')}</textarea></label>
+<button class="primary" type="submit">Add the promotion</button></form>`,
+    });
+}
+
 function auditTable(rows) {
     return html`<div class="tablewrap"><table><thead><tr><th>At</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th><th>Reason / detail</th><th>Request</th></tr></thead><tbody>
 ${rows.map((r) => html`<tr><td>${when(r.at)}</td><td>${r.actor_username ? `@${r.actor_username} ` : ''}<code>${r.actor_subject || '—'}</code></td><td><code>${r.action}</code></td>
@@ -301,4 +331,4 @@ ${rows.length ? auditTable(rows) : html`<div class="card muted">Empty.</div>`}`,
     });
 }
 
-module.exports = { CSP, html, esc, setShipped, pages: { signIn, message, dashboard, cashouts, cashout, receipts, holds, reconciliation, reconciliationRun, freeze, audit } };
+module.exports = { CSP, html, esc, setShipped, pages: { signIn, message, dashboard, cashouts, cashout, receipts, holds, reconciliation, reconciliationRun, freeze, audit, promotions } };
