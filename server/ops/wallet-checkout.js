@@ -5,7 +5,7 @@ const { idempotencyKey } = require('./balance');
 const { topupTerms } = require('./credits');
 const intents = require('./intents');
 
-function offers(ctx, adapters) {
+function offers(ctx, adapters, subject) {
     const terms = topupTerms(ctx);
     return {
         // Each provider names the hosts its hosted checkout may use; the wallet follows a checkout_url only to one
@@ -21,7 +21,7 @@ function offers(ctx, adapters) {
                 processing_fee: { pct: ctx.rates.schedule.next.processingFeePct, cents: ctx.rates.schedule.next.processingFeeFixedCents }, creator_receives_pct: 100 - ctx.rates.schedule.next.creatorFeePct,
                 ...(ctx.rates.schedule.next.paypalFeePct || ctx.rates.schedule.next.paypalFeeFixedCents ? { paypal_fee: { pct: ctx.rates.schedule.next.paypalFeePct, cents: ctx.rates.schedule.next.paypalFeeFixedCents, total_rounded_up_to_cents: ctx.rates.schedule.next.paypalRoundCents } } : {}),
                 policy_url: `${ctx.config.baseUrl}/policy` } } : {}) },
-        topup: { enabled: !!(ctx.config.credits.enabled && terms.enabled && terms.configured),
+        topup: { enabled: !!(require('./common').creditsOpenFor(ctx.config, subject) && terms.enabled && terms.configured),
             amounts_cents: terms.configured ? terms.amountsCents : [], fee_bps: terms.feeBps },
     };
 }
@@ -41,7 +41,7 @@ async function checkout(ctx, adapters, subject, kind, input) {
     await require('./wallet-freeze').assertWalletWritable(ctx);
     const adapter = adapters[provider];
     if (!adapter || !adapter.enabled || !adapter.createCheckout) fail(409, 'billing.provider_disabled', 'Choose an available checkout provider');
-    const available = offers(ctx, adapters);
+    const available = offers(ctx, adapters, subject);
     if (kind === 'vibes' && (amount < available.vibes.minimum || amount > available.vibes.maximum)) fail(422, 'billing.invalid_amount', 'Choose an offered Vibes amount');
     if (kind === 'topup' && (!available.topup.enabled || !available.topup.amounts_cents.includes(amount))) fail(422, 'billing.amount_not_allowed', 'Choose an offered top-up');
     const claimed = await ctx.db.prepare(`INSERT INTO wallet_checkouts (subject, idempotency_key, request_hash, created_at)

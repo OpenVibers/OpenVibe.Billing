@@ -20,8 +20,8 @@ const { A_INF, nano, heldOnAccount, ownerOf } = require('./credits');
 const KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 const NANO_PER_USD = 1_000_000_000n;
 
-function assertEnabled(config) {
-    if (!config.credits || !config.credits.enabled) fail(404, 'billing.not_enabled', 'Balance is not open yet');
+function assertEnabled(config, subject) {
+    if (!require('./common').creditsOpenFor(config, subject)) fail(404, 'billing.not_enabled', 'Balance is not open yet');
 }
 
 async function assertNotFrozen(db) {
@@ -61,7 +61,7 @@ async function presentBalance(ctx, subject, projectId = null) {
  * list, because an empty list would hide a project from its admin.
  */
 async function readBalance(ctx, subject) {
-    assertEnabled(ctx.config);
+    assertEnabled(ctx.config, subject);
     const memberships = await ctx.projects.administered(subject);
     const projects = [];
     for (const m of memberships) projects.push(await presentBalance(ctx, null, m.project_id));
@@ -84,7 +84,7 @@ async function assertProjectAdmin(ctx, subject, projectId) {
  */
 async function transfer(ctx, { subject: rawSubject, toProjectId, amountNanoUsd, idempotencyKey: rawKey }) {
     const { db, config } = ctx;
-    assertEnabled(config);
+    assertEnabled(config, rawSubject);
     await assertNotFrozen(db);
     const subject = userSubject(rawSubject, 'subject');
     const projectId = String(toProjectId == null ? '' : toProjectId);
@@ -169,7 +169,7 @@ async function availableOf(db, accountId) {
  */
 async function buyVibes(ctx, { subject: rawSubject, vibes: rawVibes, idempotencyKey: rawKey }) {
     const { db, config, rates } = ctx;
-    assertEnabled(config);
+    assertEnabled(config, rawSubject);
     if (!config.vibes || !config.vibes.fromBalance) fail(404, 'billing.vibes_from_balance_disabled', 'Get Vibes with Balance is not open');
     await assertNotFrozen(db);
     const subject = userSubject(rawSubject, 'subject');

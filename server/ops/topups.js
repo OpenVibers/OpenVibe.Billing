@@ -39,8 +39,8 @@ function feeCents(amountCents, feeBps) {
     return Number((BigInt(amountCents) * BigInt(feeBps) + 9999n) / 10000n);
 }
 
-function assertStartable(ctx) {
-    if (!ctx.config.credits || !ctx.config.credits.enabled) fail(404, 'billing.not_enabled', 'Balance is not open yet');
+function assertStartable(ctx, subject) {
+    if (!require('./common').creditsOpenFor(ctx.config, subject)) fail(404, 'billing.not_enabled', 'Balance is not open yet');
     const t = topupTerms(ctx);
     if (!t.enabled) fail(404, 'billing.topup_disabled', 'Balance top-up is not open');
     if (!t.configured) fail(503, 'billing.topup_unconfigured', `the Balance top-up is not configured: ${t.problem}`);
@@ -54,7 +54,7 @@ function assertStartable(ctx) {
  */
 async function startTopup(ctx, adapters, input) {
     const { config } = ctx;
-    const t = assertStartable(ctx);
+    const t = assertStartable(ctx, input && input.subject);
     // The freeze stops money writes; opening a checkout that would take money is one, as on /api/v1/intents.
     if (await isFrozen(ctx.db)) fail(503, 'billing.frozen', 'the economy is frozen: top-ups are refused');
     const subject = userSubject(input.subject, 'subject');
@@ -100,7 +100,7 @@ async function startTopup(ctx, adapters, input) {
 async function settle(ctx, input) {
     const { db } = ctx;
     const t = topupTerms(ctx);
-    if (!ctx.config.credits || !ctx.config.credits.enabled || !t.enabled) return { skipped: 'Balance top-up is off' };
+    if (!require('./common').creditsOpenFor(ctx.config) || !t.enabled) return { skipped: 'Balance top-up is off' };
     if (!t.configured) return { skipped: `Balance top-up is not configured: ${t.problem}` };
     return await money(db, async () => {
         const receiptRef = input.receiptRef;

@@ -34,7 +34,7 @@ function walletRouter({ ctx, config, keys, limits, adapters }) {
     });
     r.get('/wallet', limits.selfRead, async (req, res, next) => {
         try {
-            const offer = checkout.offers(ctx, adapters);
+            const offer = checkout.offers(ctx, adapters, req.person.subject);
             // The PayPal promotion for this person (12-07): the wallet says "No fee: you're one of the first 10"
             const promo = await require('../ops/intents').paypalPromo(ctx, req.person.subject);
             if (promo && offer.vibes) offer.vibes.paypal_promo = promo;

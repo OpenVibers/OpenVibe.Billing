@@ -95,7 +95,7 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
 
     // A signed-in person's Balance (D12): their own and every project they administer. Off with the ledger.
     const readBalance = async (req, res) => {
-        if (!config.credits || !config.credits.enabled) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
+        if (!require('../ops/common').creditsOpenFor(config, req.person && req.person.subject)) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
         try {
             return res.json(await balances.readBalance(ctx, req.person.subject));
         } catch (e) {
@@ -107,7 +107,7 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
     // The old wire path stays an alias of /api/me/balance. With ?project_id it answers that one project's statement,
     // as before, after Network confirms the person administers it.
     r.get('/credits', person, limits.selfRead, async (req, res) => {
-        if (!config.credits || !config.credits.enabled) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
+        if (!require('../ops/common').creditsOpenFor(config, req.person && req.person.subject)) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
         if (req.query.project_id == null) return await readBalance(req, res);
         const projectId = String(req.query.project_id || '');
         if (!/^prj_[0-9A-HJKMNP-TV-Z]{26}$/.test(projectId)) return problem(res, 422, 'billing.invalid_input', 'project_id is a project id');
@@ -255,7 +255,7 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
     // and the existing provider checkout. With the feature or its configuration off it refuses before any intent.
     r.post('/credits/topups', express.json({ limit: '16kb' }), person,
         limits.budget('billing.credits.topup.create', (req) => req.person && req.person.subject), async (req, res) => {
-            if (!config.credits || !config.credits.enabled) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
+            if (!require('../ops/common').creditsOpenFor(config, req.person && req.person.subject)) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
             try {
                 const out = await topups.startTopup(ctx, adapters, { ...(req.body || {}), subject: req.person.subject });
                 return res.status(201).json(out);
