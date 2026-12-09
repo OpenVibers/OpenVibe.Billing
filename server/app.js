@@ -173,8 +173,10 @@ async function createApp(opts = {}) {
             return res.status(e.status || 502).type('text').send('Your payment is not confirmed yet. Reload this page to check the same payment. Do not start another payment.');
         }
     });
-    app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nAllow: /policy\nDisallow: /\n'));
+    app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nAllow: /policy\nAllow: /prices\nDisallow: /\n'));
     app.use(require('./policy').policyRouter({ config, now: ctx.now }));
+    // Every price, in words, for people and search engines (plan AD.43 §4.2): /prices.
+    app.use(require('./prices-page').pricesRouter({ db: ctx.db, now: ctx.now, config }));
     app.use(consoleRouter({ ctx, adapters, keys, fetchImpl }));
     app.use((req, res) => http.sendProblem(res, 404, 'not_found', { ctx: req.ov }));
     // Malformed JSON and other body-parser errors.

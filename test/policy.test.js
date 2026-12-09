@@ -37,7 +37,7 @@ const { policyData } = require('../server/policy');
         r = await fetch(`${t.base}/policy.json`);
         assert.deepStrictEqual(await r.json(), JSON.parse(JSON.stringify(d)));
         r = await fetch(`${t.base}/robots.txt`);
-        assert.strictEqual(await r.text(), 'User-agent: *\nAllow: /policy\nDisallow: /\n');
+        assert.strictEqual(await r.text(), 'User-agent: *\nAllow: /policy\nAllow: /prices\nDisallow: /\n');
     } finally { await t.close(); }
 
     // Configured rates change the page, not the code; Billing as the ledger says so.
