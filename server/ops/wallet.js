@@ -103,7 +103,8 @@ async function wallet(ctx, subject, authorization) {
             coins: { label: 'OpenCoins', amount: String(coins.balance), currency: 'opencoins', scale: 0,
                 purpose: 'Earned by taking part; spend on items across OpenVibe.', action: 'How to earn OpenCoins' },
             vibes: { label: 'Vibes', amount: String(vibes), currency: 'vibes-bits', scale: ctx.rates.vibesScale,
-                purpose: 'Support creators and buy items across OpenVibe.', action: 'Buy Vibes' },
+                // Vibes ARE the balance (D13, plan 1.4): what they pay for, and the one way to add more.
+                purpose: 'Your money on OpenVibe: AI, desktops, items and tips for creators.', action: 'Add Vibes' },
             balance: { label: 'Balance', amount: personal.available_nano_usd, currency: 'USD', scale: 9,
                 held: personal.held_nano_usd, purpose: 'Real money for AI and paid features.', action: 'Top up' },
         },
