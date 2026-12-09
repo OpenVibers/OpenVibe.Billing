@@ -185,15 +185,22 @@ const DAY = 86_400_000;
             assert.ok(!/<script/i.test(r.text), `${p} has no script`);
             assert.ok(r.text.includes('<meta name="robots" content="noindex,nofollow">'), p);
             assert.strictEqual(r.headers.get('x-robots-tag'), 'noindex, nofollow');
-            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+            // no-transform: Cloudflare injects no analytics beacon into a console that runs no scripts (12-09).
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store, no-transform');
             assert.match(r.headers.get('content-security-policy'), /default-src 'none'.*form-action 'self'.*frame-ancestors 'none'/);
-            assert.match(r.headers.get('content-security-policy'), /img-src 'self' https:\/\/openvibe\.media(?:;|$)/, `${p} lets an avatar from openvibe.media show`);
+            assert.match(r.headers.get('content-security-policy'), /img-src 'self' data: https:\/\/openvibe\.media(?:;|$)/, `${p} lets an avatar from openvibe.media and the inline tab icon show`);
+            assert.match(r.text, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/, `${p} has its tab icon (no /favicon.ico 404)`);
             assert.strictEqual(r.headers.get('x-frame-options'), 'DENY');
         }
         const anon = await get('/cashouts');
         assert.strictEqual(anon.status, 401);
         assert.ok(anon.text.includes('/auth/login?next=%2Fcashouts'));
-        assert.strictEqual((await get('/', null)).status, 200, 'the root shows the sign-in page');
+        const root = await get('/', null);
+        assert.strictEqual(root.status, 200, 'the root shows the sign-in page');
+        // Codex's smoke of 12-09: a visitor's header had no way on. Plain links (no script): their Vibes, the prices, the Network.
+        assert.match(root.text, /<nav aria-label="Billing"><a href="https:\/\/openvibe\.network\/my">Your Vibes<\/a><a href="\/policy">Prices and rules<\/a><a href="https:\/\/openvibe\.network">OpenVibe\.Network<\/a><\/nav>/);
+        assert.ok(!/<script/i.test(root.text), 'the visitor page has no script either');
+        assert.strictEqual(root.headers.get('cache-control'), 'no-store, no-transform');
         assert.strictEqual((await get('/robots.txt')).text, 'User-agent: *\nAllow: /policy\nAllow: /prices\nDisallow: /\n', 'the console stays out of search; only the public policy and prices are allowed');
     });
 

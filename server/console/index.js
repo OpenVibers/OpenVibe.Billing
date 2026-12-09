@@ -125,7 +125,9 @@ function consoleRouter({ ctx, adapters, keys, fetchImpl = globalThis.fetch }) {
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Cache-Control', 'no-store');
+        // no-transform: nothing on the way may change the page, so Cloudflare does not inject its analytics beacon into
+        // a console that runs no scripts (Codex's smoke of 12-09: the beacon was refused by this CSP on every visit).
+        res.setHeader('Cache-Control', 'no-store, no-transform');
         if (unavailable) return send(res, 503, pages.message({ title: 'Console unavailable', text: 'The staff console is not configured on this host. The operator must set its environment (see .env.example).' }));
         return next();
     });
