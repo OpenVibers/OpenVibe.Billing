@@ -87,6 +87,12 @@ const DAY = 86_400_000;
         assert.strictEqual(p.status, 403, p.text);
         const junk = await prices('not-an-id');
         assert.strictEqual(junk.status, 422, junk.text);
+        // The person's membership rides along (plan §2.6: Pro runs open models on OpenVibe's own machines at cost).
+        assert.strictEqual((await prices(early)).json.membership, null, 'not a member');
+        await require('./helpers/app').fund(t, early, 2000);
+        const joined = await t.call('POST', '/api/v1/memberships', { body: { subject: { type: 'user', id: early }, plan: 'pro' }, cap: ['billing.subscription.manage'], sub: 'svc:network' });
+        assert.strictEqual(joined.status, 201, joined.text);
+        assert.strictEqual((await prices(early)).json.membership, 'pro');
     });
 
     done();

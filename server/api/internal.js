@@ -51,7 +51,10 @@ function internalRouter({ ctx, auth }) {
     r.get('/prices/:subject', auth.needs(CAP.create), wrap(async (req, res) => {
         const subject = String(req.params.subject || '');
         if (!SUBJECT.test(subject)) throw new BillingError(422, 'billing.invalid_input', 'subject must be an OpenVibe id like usr_…');
-        res.json(await priceBook.forSubject(ctx.db, subject, { joinedAt: req.query.joined_at || null, nowMs: ctx.now() }));
+        const prices = await priceBook.forSubject(ctx.db, subject, { joinedAt: req.query.joined_at || null, nowMs: ctx.now() });
+        // The person's membership now (plan §2.6: Pro runs open models on OpenVibe's own machines at cost), or null.
+        const member = await require('../ops/memberships').of(ctx.db, subject, ctx.now()).catch(() => null);
+        res.json({ ...prices, membership: member ? member.plan : null });
     }));
 
     r.post('/holds', auth.needs(CAP.create), body('billing.credit-hold-create-request@1'), notFrozen, wrap(async (req, res) => {
