@@ -195,7 +195,9 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
                 const cents = await memberships.priceCentsFor(ctx.db, s, plan, now).catch(() => null);
                 if (cents != null) plans.push({ plan, price_cents: cents, vibes: ctx.rates.bitsForValueCents(cents) / 100, per: 'month', perks: PERKS[plan] });
             }
-            return res.json({ membership: await memberships.of(ctx.db, s, now), plans, credit_bits: await balance(ctx.db, A.credit(s)) });
+            return res.json({ membership: await memberships.of(ctx.db, s, now), plans, credit_bits: await balance(ctx.db, A.credit(s)),
+                // The membership's AI credit left this period (nano-USD; 1.00 Vibes is $1), spent before your Vibes.
+                ai_credit_left_nano: String(await require('../ops/credits').memberLeft(ctx.db, s)) });
         } catch (e) {
             return failure(req, res, e, 'the membership is unavailable');
         }

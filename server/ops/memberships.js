@@ -67,6 +67,19 @@ async function charge(ctx, { subject, plan, idempotencyKey, actor, start, renewa
     return { txn, priceCents, end };
 }
 
+/**
+ * A paid period's AI credit (plan §A3: Plus $2.50, Pro $6), held before the member's Vibes by every AI and compute hold
+ * (ops/credits.js). A renewal first lapses what the period before left; an ended membership lapses its remainder.
+ */
+async function grantCredit(ctx, subject, plan, key, { lapseKey = null } = {}) {
+    const credits = require('./credits');
+    const cfg = (ctx.config && ctx.config.credits) || {};
+    if (cfg.memberCredit === false) return;
+    if (lapseKey) await credits.memberLapse(ctx, subject, lapseKey);
+    const nano = (cfg.memberCreditNano && cfg.memberCreditNano[plan]) || (plan === 'pro' ? '6000000000' : '2500000000');
+    await credits.memberGrant(ctx, subject, nano, key, { plan });
+}
+
 async function grantEntitlement(db, subject, plan, start, end, txnId, nowMs) {
     await db.prepare(`INSERT INTO entitlements (id, subject, kind, scope, subscription_id, starts_at, ends_at, source_txn, created_at)
         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`).run(prefixedId('ent', nowMs), subject, KIND, plan, iso(start), iso(end), txnId, iso(nowMs));
@@ -98,6 +111,8 @@ async function join(ctx, { subject, plan, idempotencyKey, actor }) {
                 VALUES (?, ?, ?, 'active', true, ?, ?, ?, ?, ?, ?) RETURNING *`).get(prefixedId('mbr', now), subject, plan, iso(start), iso(end), priceCents, txn.id, iso(now), iso(now));
         }
         await grantEntitlement(db, subject, plan, start, end, txn.id, now);
+        // Another plan ends the one before: its credit lapses, then this period's is granted.
+        await grantCredit(ctx, subject, plan, `join:${idempotencyKey}`, { lapseKey: open && !same ? `switch:${open.id}:${iso(now)}` : null });
         return { membership: present(row, now), txn, replay: false };
     });
 }
@@ -125,6 +140,7 @@ async function sweep(ctx, { limit = 200 } = {}) {
                     const { txn, priceCents, end } = await charge(ctx, { subject: m.subject, plan: m.plan, idempotencyKey: `membership-renew:${m.id}:${m.period_end}`, actor: { principal: 'billing:sweep' }, start, renewal: true });
                     await db.prepare('UPDATE memberships SET period_end = ?, price_cents = ?, last_txn = ?, updated_at = ? WHERE id = ?').run(iso(end), priceCents, txn.id, iso(now), m.id);
                     await grantEntitlement(db, m.subject, m.plan, start, end, txn.id, now);
+                    await grantCredit(ctx, m.subject, m.plan, `renew:${m.id}:${m.period_end}`, { lapseKey: `renew:${m.id}:${m.period_end}` });
                 });
                 out.renewed.push(m.id);
                 continue;
@@ -133,6 +149,7 @@ async function sweep(ctx, { limit = 200 } = {}) {
             }
         }
         await db.prepare("UPDATE memberships SET status = 'expired', auto_renew = false, updated_at = ? WHERE id = ?").run(iso(now), m.id);
+        try { await money(db, async () => { await require('./credits').memberLapse(ctx, m.subject, `expired:${m.id}:${m.period_end}`); }); } catch { /* the next sweep tries again */ }
         out.expired.push(m.id);
     }
     return out;
