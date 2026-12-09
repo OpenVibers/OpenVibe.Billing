@@ -154,6 +154,26 @@ async function assertJournalBalances(db, label) {
         await assertJournalBalances(t.db, 'after transfers');
     });
 
+    await check('a project budget is funded from its admin\'s Vibes at par when their Balance is empty (Vibes are the Balance)', async () => {
+        const hana = t.user(7);
+        t.network.addMembership(PRJ, hana.id, 'admin');
+        await require('./helpers/app').fund(t, hana.id, 500);                  // 5.00 Vibes, no Balance
+        const before = await t.call('GET', '/api/me/balance', { token: who(hana) });
+        const projectBefore = BigInt(before.json.projects.find((p) => p.owner.id === PRJ).balance_nano_usd);
+        const key = `tr:${crypto.randomBytes(8).toString('hex')}`;
+        // 2.5 cents: 3 whole cents come from Vibes, 2.5 go to the project, half a cent stays in the float.
+        const r = await t.call('POST', '/api/me/balance/transfers', { body: { to_project_id: PRJ, amount_nano_usd: '25000000', idempotency_key: key }, token: who(hana) });
+        assert.strictEqual(r.status, 201, r.text);
+        assert.strictEqual(BigInt(r.json.to.balance_nano_usd) - projectBefore, 25000000n, 'the project got exactly the amount');
+        assert.strictEqual((await t.balances(hana.id)).credit, 500 - 3, 'three whole cents of Vibes');
+        assert.strictEqual(r.json.from.balance_nano_usd, '5000000', 'the half cent waits in the float');
+        const tooMuch = await t.call('POST', '/api/me/balance/transfers', { body: { to_project_id: PRJ, amount_nano_usd: '6000000000', idempotency_key: `tr:${crypto.randomBytes(8).toString('hex')}` }, token: who(hana) });
+        assert.strictEqual(tooMuch.status, 402, tooMuch.text);
+        assert.match(tooMuch.json.detail || '', /Not enough Vibes/);
+        assert.strictEqual((await t.balances(hana.id)).credit, 497, 'a refused transfer takes nothing');
+        await assertJournalBalances(t.db, 'after a project funded from Vibes');
+    });
+
     await check('Vibes from Balance books exactly: USD to platform_revenue, Vibes minted as a pack', async () => {
         const fred = t.user(6);
         await fund(fred.id, null, '1000000000');

@@ -16,6 +16,7 @@
 const { money, post, balance, iso, prefixedId } = require('../ledger');
 const { A, entry, fail, userSubject, positiveInt, isFrozen } = require('./common');
 const { A_INF, nano, heldOnAccount, ownerOf } = require('./credits');
+const credits = require('./credits');
 
 const KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 const NANO_PER_USD = 1_000_000_000n;
@@ -113,7 +114,15 @@ async function transfer(ctx, { subject: rawSubject, toProjectId, amountNanoUsd, 
         const raced = await check();
         if (raced) return await transferResult(ctx, raced, subject, projectId, amount, true);
 
-        const available = BigInt(String(await availableOf(db, fromId)));
+        let available = BigInt(String(await availableOf(db, fromId)));
+        // Vibes are the Balance (D13, plan §1.3): a project's budget is funded from its admin's Vibes at par ($1 = 1.00
+        // Vibes). What the float is short comes from their Vibes in whole cents first (credits.fundFromVibes, the same
+        // fx_conversion an AI hold uses); not enough Vibes: refused, nothing moved.
+        if (available < amount && credits.vibesFloatOn(config)) {
+            const funded = await credits.fundFromVibes(ctx, subject, amount - available, `project:${key}`);
+            if (!funded) fail(402, 'billing.insufficient_funds', 'Not enough Vibes for this', { available: String(available), required: String(amount) });
+            available = BigInt(String(await availableOf(db, fromId)));
+        }
         if (available < amount) fail(402, 'billing.insufficient_funds', `insufficient Balance: ${available} < ${amount} nano-USD`, { available: String(available), required: String(amount) });
         await requireBalanceAccount(db, null, projectId, nowIso);
         const { txn } = await post(ctx, {
