@@ -105,6 +105,16 @@ const DAY = 86_400_000;
         assert.strictEqual((await admin(`promotions/${everySite.id}/end`, {})).status, 404, 'ends once');
     });
 
+    await check('an erased account leaves every list audience', async () => {
+        const row = async () => JSON.parse((await t.db.prepare("SELECT audience_list FROM promotions WHERE title = 'For testers'").get()).audience_list);
+        assert.deepStrictEqual(await row(), [cy.id]);
+        const changed = await t.db.tx(async (tx) => await promotions.forget(tx, [cy.id, 'usr_nobody']));
+        assert.strictEqual(changed, 1);
+        assert.deepStrictEqual(await row(), []);
+        // Launch week has ended and Members renew is for members: nothing is left for Cy.
+        assert.strictEqual(await promotions.bestFor(t.db, { subject: cy.id, item: 'membership.plus', member: false }, t.ctx.now()), null);
+    });
+
     await check('a discount rounds in the person\'s favour and never makes it free', async () => {
         assert.deepStrictEqual(promotions.applyCents(499, { percent_off: 40 }), { cents: 299, full_cents: 499, off_cents: 200 });
         assert.deepStrictEqual(promotions.applyCents(2, { percent_off: 99 }), { cents: 1, full_cents: 2, off_cents: 1 });

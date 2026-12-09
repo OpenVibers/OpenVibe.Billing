@@ -109,4 +109,16 @@ async function end(db, id, nowMs) {
     return present(row);
 }
 
-module.exports = { add, end, running, bestFor, applyCents, present };
+/**
+ * An erased account leaves no promotion's list (server/account-data.js extraErase): its ids come out of every list
+ * audience, inside the erase transaction (`t.exec` with $n parameters). → how many promotions changed.
+ */
+async function forget(t, subjects) {
+    const ids = [...new Set((subjects || []).map(String).filter(Boolean))];
+    if (!ids.length) return 0;
+    return Number(await t.exec(`UPDATE promotions SET audience_list = (
+            SELECT COALESCE(json_agg(x ORDER BY n), '[]'::json)::text FROM json_array_elements_text(audience_list::json) WITH ORDINALITY AS a(x, n) WHERE x <> ALL($1::text[]))
+        WHERE audience = 'list' AND audience_list::jsonb ?| $1::text[]`, [ids])) || 0;
+}
+
+module.exports = { add, end, running, bestFor, applyCents, present, forget };
