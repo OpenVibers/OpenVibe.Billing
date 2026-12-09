@@ -6,7 +6,19 @@
  *   node test/memberships.test.js
  */
 const assert = require('assert');
+const crypto = require('crypto');
 const { boot, fund, check, done } = require('./helpers/app');
+
+/** A real user access token from the Network stub (authorization code + PKCE), as the wallet holds it. */
+async function userAccessToken(t, subjectId) {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const code = t.network.authorize({ subject_id: subjectId, challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), redirect_uri: 'http://x/cb' });
+    const res = await fetch(`${t.network.url}/oauth/token`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: 'http://x/cb', client_id: 'billing', client_secret: 'shh' }).toString(),
+    });
+    return (await res.json()).access_token;
+}
 
 const DAY = 86_400_000;
 
@@ -77,6 +89,31 @@ const DAY = 86_400_000;
         assert.strictEqual((await t.balances(poor.id)).credit, 1100 - 499 - 499);
         t.clock.offset -= 31 * DAY;
         await t.assertReconciled('after the sweep');
+    });
+
+    await check('the wallet (the person\'s own token): the plans at their price, join, cancel', async () => {
+        const who = t.user(9310, 'wallet');
+        await fund(t, who.id, 1000);
+        const token = await userAccessToken(t, who.id);
+        const me = (method, path, body) => fetch(`${t.base}/api/me${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+        let r = await me('GET', '/membership');
+        assert.strictEqual(r.status, 200);
+        let j = await r.json();
+        assert.strictEqual(j.membership, null);
+        assert.deepStrictEqual(j.plans.map((p) => [p.plan, p.price_cents]), [['plus', 499], ['pro', 1000]]);
+        assert.ok(j.plans[0].perks.includes('Restream to 5 places'));
+        r = await me('POST', '/membership', { plan: 'plus' });
+        assert.strictEqual(r.status, 422, 'an idempotency key is required');
+        r = await me('POST', '/membership', { plan: 'plus', idempotency_key: 'join-plus-0001' });
+        assert.strictEqual(r.status, 201, await r.text());
+        r = await me('POST', '/membership', { plan: 'plus', idempotency_key: 'join-plus-0001' });
+        assert.strictEqual(r.status, 200, 'the same key is a replay, never a second charge');
+        assert.strictEqual((await t.balances(who.id)).credit, 1000 - 499);
+        r = await me('POST', '/membership/cancel', {});
+        assert.strictEqual(r.status, 200);
+        j = await (await me('GET', '/membership')).json();
+        assert.strictEqual(j.membership.status, 'cancelled');
+        assert.strictEqual(j.membership.active, true);
     });
 
     await check('only a service with the right may join someone', async () => {
