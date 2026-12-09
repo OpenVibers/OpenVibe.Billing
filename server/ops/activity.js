@@ -78,6 +78,11 @@ function labelFor(t, { settlement, projectName, creatorName }) {
         if (projectName) subject = { name: String(projectName).slice(0, 120), url: m.to_project_id ? `https://openvibe.services/projects/${encodeURIComponent(String(m.to_project_id))}` : null };
     } else if (key === 'donation' || key === 'subscription' || key === 'subscription_share') {
         if (creatorName) subject = { name: `@${creatorName}`, url: `https://openvibe.live/@${encodeURIComponent(String(creatorName))}` };
+        // A membership (ops/memberships.js) names its plan, and a promotion is its own line (ops/promotions.js).
+        if (m.kind === 'membership') {
+            const promo = m.promotion && typeof m.promotion === 'object' ? m.promotion : null;
+            detail = [`${titleCase(m.plan || '')} membership`.trim(), promo ? `${String(promo.title || 'Promotion').slice(0, 120)}: ${Number(promo.percent_off) || 0} % off` : ''].filter(Boolean).join(' · ');
+        }
     } else if (key === 'refund' || key === 'vibes_refund') {
         detail = 'Returned';
     } else if (key === 'cashout_request' || key === 'cashout_paid') {

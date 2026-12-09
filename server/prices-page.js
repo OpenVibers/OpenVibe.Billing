@@ -7,6 +7,7 @@
  */
 const express = require('express');
 const priceBook = require('./ops/price-book');
+const promotions = require('./ops/promotions');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(require('openvibe-shared/app-icon').favicon({ site: 'network' })).replace(/'/g, '%27');
@@ -33,7 +34,14 @@ function priceWords(p) {
 }
 const day = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : ''; };
 
-function renderPrices({ rule, current, history }, { baseUrl = 'https://billing.openvibe.network' } = {}) {
+/** A running promotion, in words: what it lowers, by how much, where, and until when (ops/promotions.js). */
+function promoRow(p) {
+    const where = p.site === '*' ? 'Every site' : `On ${esc(p.site)}`;
+    const who = p.audience === 'members' ? ' · members' : p.audience === 'list' ? ' · invited people' : '';
+    return `<tr><th scope="row">${esc(p.title)}</th><td>${esc(p.percent_off)} % off</td><td>${esc(NAMES[p.item] || p.item)} · ${where}${who}</td><td>until ${esc(day(p.ends_at))}</td></tr>`;
+}
+
+function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network' } = {}) {
     const rows = current.map((p) => `<tr><th scope="row">${esc(NAMES[p.item] || p.item)}</th><td>${priceWords(p)}</td><td>${esc(p.note || '')}</td><td>${esc(day(p.effective_from))}</td></tr>`).join('');
     // history is { item: [versions] } (ops/price-book.js): every version that is not the one in force now.
     const all = Array.isArray(history) ? history : Object.values(history || {}).flat();
@@ -64,6 +72,9 @@ td:nth-child(2){white-space:nowrap;color:var(--fg)}td{color:var(--muted)}
 <p class="rule">${esc(rule)}</p>
 <h2>Now</h2>
 <div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>What it covers</th><th>Since</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No prices are set.</td></tr>'}</tbody></table></div>
+${promotions.length ? `<h2>Promotions now</h2>
+<p>Extra, for a while: each one has an end, shows as its own line on your receipt, and never raises a price.</p>
+<div class="card scroll" tabindex="0"><table><thead><tr><th>Promotion</th><th>Off</th><th>On</th><th>Ends</th></tr></thead><tbody>${promotions.map(promoRow).join('')}</tbody></table></div>` : ''}
 ${past}
 <h2>Tips, purchases and cashouts</h2>
 <p>What you pay for Vibes, what creators receive from tips and subscriptions, and how cashouts and refunds work are on <a href="/policy">the billing policy</a>. 1.00 Vibes is $1.</p>
@@ -75,7 +86,7 @@ function pricesRouter({ db, now = () => Date.now(), config = {} }) {
     const r = express.Router();
     r.get('/prices', async (req, res, next) => {
         try {
-            const data = { rule: priceBook.RULE, current: await priceBook.current(db, now()), history: await priceBook.history(db) };
+            const data = { rule: priceBook.RULE, current: await priceBook.current(db, now()), history: await priceBook.history(db), promotions: await promotions.running(db, now()) };
             res.setHeader('Cache-Control', 'public, max-age=300');
             res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl }));
         } catch (err) { next(err); }

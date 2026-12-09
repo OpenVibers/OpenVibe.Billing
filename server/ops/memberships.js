@@ -13,6 +13,7 @@
 const { post, requireFunds, money, prefixedId } = require('../ledger');
 const { A, BITS, entry, fail } = require('./common');
 const priceBook = require('./price-book');
+const promotions = require('./promotions');
 
 const PLANS = ['plus', 'pro'];
 const PERIOD_DAYS = 30;
@@ -39,18 +40,33 @@ async function of(db, subject, nowMs) {
     return p && p.active ? p : null;
 }
 
-/** The person's monthly price for a plan, in cents, from the price book (their locked price if it is lower). */
-async function priceCentsFor(db, subject, plan, nowMs) {
+/**
+ * The person's monthly price for a plan, in cents: the price book's (their locked price if it is lower), then the
+ * largest running promotion they get on it (ops/promotions.js; `site` is where they join from, else only every-site
+ * ones). { cents, full_cents, promotion: { id, title, percent_off, ends_at, off_cents } | null }.
+ */
+async function priceFor(db, subject, plan, nowMs, { site = null } = {}) {
     const mine = await priceBook.forSubject(db, subject, { nowMs });
     const row = mine.prices.find((p) => p.item === `membership.${plan}` && p.kind === 'unit_price_nano');
     if (!row) fail(503, 'billing.plan_unavailable', `the ${plan} membership has no price yet`);
-    return Math.ceil(Number(BigInt(row.value)) / 1e7);
+    const full = Math.ceil(Number(BigInt(row.value)) / 1e7);
+    const member = Boolean(await of(db, subject, nowMs));
+    const promo = await promotions.bestFor(db, { subject, item: `membership.${plan}`, site, member }, nowMs);
+    const out = promotions.applyCents(full, promo);
+    if (!promo || !out.off_cents) return { cents: full, full_cents: full, promotion: null };
+    return { cents: out.cents, full_cents: full, promotion: { id: promo.id, title: promo.title, percent_off: promo.percent_off, ends_at: promo.ends_at, off_cents: out.off_cents } };
+}
+
+/** The person's monthly price for a plan, in cents, after any promotion (priceFor). */
+async function priceCentsFor(db, subject, plan, nowMs, opts) {
+    return (await priceFor(db, subject, plan, nowMs, opts)).cents;
 }
 
 /** One period of a plan, paid from the person's Vibes. */
-async function charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal }) {
+async function charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal, site = null }) {
     const { db, rates } = ctx;
-    const priceCents = await priceCentsFor(db, subject, plan, ctx.now());
+    const price = await priceFor(db, subject, plan, ctx.now(), { site });
+    const priceCents = price.cents;
     const bits = rates.bitsForValueCents(priceCents);
     await requireFunds(db, A.credit(subject), bits, 'credit');
     const end = start + PERIOD_DAYS * DAY;
@@ -62,7 +78,11 @@ async function charge(ctx, { subject, plan, idempotencyKey, actor, start, renewa
         actor,
         fromSubject: subject,
         toSubject: null,
-        metadata: { kind: KIND, plan, price_cents: priceCents, cost_bits: bits, renewal: Boolean(renewal), period_start: iso(start), period_end: iso(end), rates: rates.snapshot() },
+        metadata: {
+            kind: KIND, plan, price_cents: priceCents, cost_bits: bits, renewal: Boolean(renewal), period_start: iso(start), period_end: iso(end), rates: rates.snapshot(),
+            // A promotion is its own line on the receipt: what it is, how much it took off, the price before it.
+            ...(price.promotion ? { promotion: { ...price.promotion, full_price_cents: price.full_cents } } : {}),
+        },
     });
     return { txn, priceCents, end };
 }
@@ -85,7 +105,7 @@ async function grantEntitlement(db, subject, plan, start, end, txnId, nowMs) {
         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`).run(prefixedId('ent', nowMs), subject, KIND, plan, iso(start), iso(end), txnId, iso(nowMs));
 }
 
-async function join(ctx, { subject, plan, idempotencyKey, actor }) {
+async function join(ctx, { subject, plan, idempotencyKey, actor, site = null }) {
     if (!PLANS.includes(plan)) fail(422, 'billing.invalid_input', `plan must be one of ${PLANS.join(', ')}`);
     const { db } = ctx;
     return await money(db, async () => {
@@ -96,7 +116,7 @@ async function join(ctx, { subject, plan, idempotencyKey, actor }) {
         const same = open && open.plan === plan && Date.parse(open.period_end) > now;
         // The same plan again extends from the end of the period already paid; another plan starts now.
         const start = same ? Date.parse(open.period_end) : now;
-        const { txn, priceCents, end } = await charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal: Boolean(same) });
+        const { txn, priceCents, end } = await charge(ctx, { subject, plan, idempotencyKey, actor, start, renewal: Boolean(same), site });
         if (open && !same) {
             await db.prepare("UPDATE memberships SET status = 'expired', auto_renew = false, updated_at = ? WHERE id = ?").run(iso(now), open.id);
             await db.prepare("UPDATE entitlements SET ends_at = ? WHERE subject = ? AND kind = ? AND scope = ? AND ends_at > ? AND revoked_at IS NULL").run(iso(now), subject, KIND, open.plan, iso(now));
@@ -155,4 +175,4 @@ async function sweep(ctx, { limit = 200 } = {}) {
     return out;
 }
 
-module.exports = { join, cancel, sweep, of, present, priceCentsFor, PLANS, PERIOD_DAYS, KIND };
+module.exports = { join, cancel, sweep, of, present, priceFor, priceCentsFor, PLANS, PERIOD_DAYS, KIND };
