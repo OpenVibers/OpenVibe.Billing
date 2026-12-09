@@ -54,6 +54,8 @@ const TABLES = [
     // Ask 273: the "since I last looked" cursor is ephemeral UI state, not the person's data: no export
     // file, erased with the account like staff sessions.
     { table: 'balance_reads', subject: 'subject', file: null },
+    // Locked prices (12-08): the day this person's prices are locked to is theirs to see, and goes with the account.
+    { table: 'price_locks', subject: 'subject', file: 'price-lock.json', columns: ['locked_at', 'created_at'] },
 ];
 
 /** Accounts with their balances (a balance is the account's cached sum of ledger entries). */

@@ -29,6 +29,7 @@ const external = require('../ops/external');
 const usage = require('../ops/usage');
 const promo = require('../ops/promo');
 const rating = require('../ops/rating');
+const priceBook = require('../ops/price-book');
 const tiers = require('../ops/tiers');
 const { stats } = require('../ops/stats');
 const vibes = require('../ops/vibes');
@@ -75,6 +76,12 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         res.set('Cache-Control', 'public, max-age=600');
         res.json(require('../public-plans').publicPlans(ctx.rates, ctx.now()));
     });
+
+    // Every price OpenVibe charges, with its history and the rule (the owner, 12-08: locked prices, shown openly).
+    r.get('/prices', wrap(async (req, res) => {
+        res.set('Cache-Control', 'public, max-age=300');
+        res.json({ rule: priceBook.RULE, current: await priceBook.current(db, ctx.now()), history: await priceBook.history(db) });
+    }));
 
     // ── Rates (public: prices the UI shows) ──────────────────
     r.get('/rates', (req, res) => {
@@ -450,6 +457,11 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const b = req.body || {};
         const out = await promo.grant(ctx, { subject: b.subject, service: b.service, bits: b.bits, period: b.period, idempotencyKey: req.idempotencyKey, actor: actorOf(req) });
         res.status(201).json({ allowance: out.allowance, ...txnOut(out.txn) });
+    }));
+    // A price change: a new row of the price book, starting now or later (the past is never rewritten). Who joined
+    // before it keeps the lower of the two (ops/price-book.js).
+    r.post('/admin/prices', ...write(CAP.admin, async (req, res) => {
+        res.status(201).json({ price: await priceBook.add(db, req.body, actorOf(req).principal || 'owner', ctx.now()) });
     }));
     // Usage rating (ops/rating.js): one pass now, the same as the background sweep; rating is idempotent per reading.
     r.post('/admin/rate', auth.needs(CAP.admin), notFrozen, wrap(async (req, res) => {

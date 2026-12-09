@@ -12,6 +12,9 @@ const { BillingError } = require('../ledger');
 const { isFrozen } = require('../ops/common');
 const { actorOf } = require('./auth');
 const inference = require('../ops/credits');
+const priceBook = require('../ops/price-book');
+
+const SUBJECT = /^[a-z]{2,8}_[0-9A-Za-z]{8,40}$/;
 
 // One capability per operation, as openvibe-contracts v0.284.0 defines them (D9).
 const CAP = {
@@ -41,6 +44,15 @@ function internalRouter({ ctx, auth }) {
     const notFrozen = async (req, res, next) => (await isFrozen(ctx.db)
         ? http.sendProblem(res, 503, 'billing.frozen', { detail: 'the economy is frozen', ctx: req.ov })
         : next());
+
+    // A person's prices before a hold (the owner, 12-08: locked prices): each item's value is the lower of today's and
+    // the one in force on their lock day. joined_at (the account's creation date, from Network) can only move the lock
+    // earlier. Served while the economy is frozen: it moves no money.
+    r.get('/prices/:subject', auth.needs(CAP.create), wrap(async (req, res) => {
+        const subject = String(req.params.subject || '');
+        if (!SUBJECT.test(subject)) throw new BillingError(422, 'billing.invalid_input', 'subject must be an OpenVibe id like usr_…');
+        res.json(await priceBook.forSubject(ctx.db, subject, { joinedAt: req.query.joined_at || null, nowMs: ctx.now() }));
+    }));
 
     r.post('/holds', auth.needs(CAP.create), body('billing.credit-hold-create-request@1'), notFrozen, wrap(async (req, res) => {
         const out = await inference.createHold(ctx, { ...req.body, actor: actorOf(req) });
