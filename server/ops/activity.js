@@ -64,7 +64,9 @@ function labelFor(t, { settlement, projectName, creatorName }) {
         const attempts = settlement && Array.isArray(settlement.attempts) ? settlement.attempts : [];
         const model = modelOf(attempts[attempts.length - 1]);
         const requests = attempts.length || 1;
-        detail = [model, `${requests} request${requests === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+        // The service a person's yes paid for, first (12-11: "Codes · claude-sonnet-5-5 · 3 requests", not the model alone).
+        const paidFor = settlement && settlement.forService ? titleCase(settlement.forService) : null;
+        detail = [paidFor, model, `${requests} request${requests === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     } else if (key === 'credit:topup') {
         detail = PROVIDERS[String(t.provider || m.provider || '').toLowerCase()] || titleCase(t.provider || m.provider || '');
     } else if (key === 'purchase:app' || key === 'vibes_charge') {
@@ -132,8 +134,8 @@ async function activity(ctx, rawSubject, { limit = DEFAULT_LIMIT, before = null 
         FROM transactions t JOIN ledger_entries e ON e.txn_id = t.id JOIN accounts a ON a.id = e.account_id
         WHERE t.id IN (${holes}) AND ${touch}
         ORDER BY t.created_at DESC, t.id DESC, a.kind`).all(...ids, `user:${subject}`, subject);
-    const settlements = await db.prepare(`SELECT journal_id, attempts FROM credit_settlements WHERE journal_id IN (${holes})`).all(...ids);
-    const settlementOf = new Map(settlements.map((s) => [s.journal_id, { attempts: parseJson(s.attempts) }]));
+    const settlements = await db.prepare(`SELECT s.journal_id, s.attempts, h.for_service FROM credit_settlements s LEFT JOIN credit_holds h ON h.id = s.hold_id WHERE s.journal_id IN (${holes})`).all(...ids);
+    const settlementOf = new Map(settlements.map((s) => [s.journal_id, { attempts: parseJson(s.attempts), forService: s.for_service || null }]));
 
     // Public names for the creators a tip names, and the person's project names for a transfer. Both are best-effort:
     // a Network hiccup must not hide the person's own movements.

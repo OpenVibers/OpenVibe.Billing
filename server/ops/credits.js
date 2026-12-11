@@ -300,6 +300,9 @@ async function createHold(ctx, input) {
     // Which metered service spends the credit (D9): AI inference today; compute and others later.
     const service = String(input.service == null ? 'ai' : input.service);
     if (!/^[a-z][a-z0-9-]{0,39}$/.test(service)) fail(422, 'billing.invalid_input', 'service is a lowercase service name (ai, run, ...)');
+    // The OpenVibe service a person's yes paid for (contracts 0.462.0, AI's spend consents): their wallet line names it.
+    const forService = input.for_service == null ? null : String(input.for_service);
+    if (forService !== null && !/^[a-z][a-z0-9-]{0,39}$/.test(forService)) fail(422, 'billing.invalid_input', 'for_service is a lowercase service name (codes, actor, ...)');
     const leaseSeconds = Math.max(1, Math.min(config.credits.leaseSeconds || 300, 86400));
     // D10: a sandbox caller's hold draws on its sandbox credit only; a real hold never sees sandbox credit.
     const sandbox = input.sandbox === true;
@@ -344,9 +347,9 @@ async function createHold(ctx, input) {
         const holdId = prefixedId('hld', now);
         const leaseExpires = iso(now + leaseSeconds * 1000);
         const row = await db.prepare(`INSERT INTO credit_holds
-            (id, idempotency_key, subject, subject_type, project_id, credential_id, service, account_id, held_nano_usd, max_nano_usd, rate_version, request_fingerprint, lease_expires_at, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz, 'active', ?::timestamptz, ?::timestamptz) RETURNING *`).get(
-            holdId, idempotencyKey, subject.id, subject.type, projectId, credentialId, service, accountId, maxNano, maxNano, rateVersion, fingerprint, leaseExpires, nowIso, nowIso);
+            (id, idempotency_key, subject, subject_type, project_id, credential_id, service, for_service, account_id, held_nano_usd, max_nano_usd, rate_version, request_fingerprint, lease_expires_at, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz, 'active', ?::timestamptz, ?::timestamptz) RETURNING *`).get(
+            holdId, idempotencyKey, subject.id, subject.type, projectId, credentialId, service, forService, accountId, maxNano, maxNano, rateVersion, fingerprint, leaseExpires, nowIso, nowIso);
         return { hold: presentHold(row, avail - maxNano), replay: false };
     });
 }
