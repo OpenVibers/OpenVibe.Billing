@@ -101,12 +101,13 @@ async function wallet(ctx, subject, authorization) {
         subject: { type: 'user', id: subject }, currency: 'USD', money_writes_frozen: frozen, used_ai_this_month: !!ai,
         balances: {
             coins: { label: 'OpenCoins', amount: String(coins.balance), currency: 'opencoins', scale: 0,
-                purpose: 'Earned by taking part; spend on items across OpenVibe.', action: 'How to earn OpenCoins' },
+                purpose: 'Free loyalty points: earned by taking part, spent on items across OpenVibe.', action: 'How to earn OpenCoins' },
             vibes: { label: 'Vibes', amount: String(vibes), currency: 'vibes-bits', scale: ctx.rates.vibesScale,
-                // Vibes ARE the balance (D13, plan 1.4): what they pay for, and the one way to add more.
-                purpose: 'Your money on OpenVibe: AI, desktops, items and tips for creators.', action: 'Add Vibes' },
+                // Vibes ARE the balance (D13, plan 1.4): what they pay for, and the one way to add more. Credits, never
+                // "money" or "cash" (the owner, 12-11: "cash makes it seem a little like we're a bank").
+                purpose: 'Your credit balance on OpenVibe: AI, desktops, items and tips for creators. Prepaid credits, not a bank account.', action: 'Add Vibes' },
             balance: { label: 'Balance', amount: personal.available_nano_usd, currency: 'USD', scale: 9,
-                held: personal.held_nano_usd, purpose: 'Real money for AI and paid features.', action: 'Top up' },
+                held: personal.held_nano_usd, purpose: 'Credits set aside from your Vibes for AI and paid features.', action: 'Add Vibes' },
         },
         bits_per_usd: ctx.rates.bitsPerUsd, recent_activity: events.slice(0, 5),
     };
