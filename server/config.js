@@ -27,6 +27,18 @@ const DEFAULT_PRICE_TIERS = [
     { min: 0, usd_per_bit: 0.0150 },
 ];
 
+/** Vibes v2's packs as tiers: each pack's own price per Vibe, so 500 is $5.99, 1,000 $11.49 … 25,000 $263.49. */
+const VIBES_V2_TIERS = Object.freeze([
+    { min: 25000, usd_per_bit: 0.0105396 },
+    { min: 10000, usd_per_bit: 0.010549 },
+    { min: 5000, usd_per_bit: 0.010998 },
+    { min: 2500, usd_per_bit: 0.011196 },
+    { min: 1000, usd_per_bit: 0.01149 },
+    { min: 0, usd_per_bit: 0.01198 },
+]);
+/** The packs a wallet offers (Vibes v2). */
+const VIBES_V2_PACKS = Object.freeze([500, 1000, 2500, 5000, 10000, 25000]);
+
 function parseTiers(raw) {
     if (!raw) return DEFAULT_PRICE_TIERS;
     const tiers = JSON.parse(raw);
@@ -109,18 +121,24 @@ function loadConfig(env = process.env) {
         // undercut … transparent"): Vibes at par (100 Vibes for $1, shown as 1.00), the card processor's own fee added
         // at checkout as what it is, creators keep 95 % of tips and subscriptions. The policy page announces it from now
         // and it applies from `from` (BILLING_NEXT_RATES_FROM; 'off' keeps today's rates); each value can be set alone.
+        // Vibes v2 (12-11 night, the owner; ~/Claude/Notes/plan-vibes-v2-1211.md, plan 1.10): 100 Vibes = $1 of credit,
+        // shown as whole Vibes again (any price above par reads at scale 0, so 4.00 shows as 400; the ledger already
+        // counts cents, so no balance changes); one all-in price per pack whatever way you pay (no card or PayPal fee
+        // added at checkout: PayPal's terms, the card rules and the all-in price laws); creators keep 100 % of every tip,
+        // 95 % of memberships; the smallest pack is 500 Vibes. Packs: 500 $5.99, 1,000 $11.49, 2,500 $27.99, 5,000
+        // $54.99, 10,000 $105.49, 25,000 $263.49 (a tier per pack, so each pack is exactly its price).
         ratesNext: String(env.BILLING_NEXT_RATES_FROM || '2026-12-11T00:00:00Z').toLowerCase() === 'off' ? null : {
             from: Date.parse(String(env.BILLING_NEXT_RATES_FROM || '2026-12-11T00:00:00Z')),
-            priceTiers: env.BILLING_NEXT_PRICE_TIERS ? parseTiers(env.BILLING_NEXT_PRICE_TIERS) : [{ min: 0, usd_per_bit: 0.01 }],
+            priceTiers: env.BILLING_NEXT_PRICE_TIERS ? parseTiers(env.BILLING_NEXT_PRICE_TIERS) : VIBES_V2_TIERS,
+            minPurchaseBits: int(env.BILLING_NEXT_MIN_PURCHASE_BITS, 500),
             subSharePct: num(env.BILLING_NEXT_SUB_SHARE_PCT, 95),
-            creatorFeePct: num(env.BILLING_NEXT_CREATOR_FEE_PCT, 5),
-            processingFeePct: num(env.BILLING_NEXT_PROCESSING_FEE_PCT, 2.9),
-            processingFeeFixedCents: int(env.BILLING_NEXT_PROCESSING_FEE_CENTS, 30),
-            // PayPal costs more than a card (the owner, 12-07: "the fan pays PayPal's real fee … keep a tiny tiny amount
-            // more … numbers that look decent"): its own US checkout fee, and the fan's total rounded up to 5 cents.
-            paypalFeePct: num(env.BILLING_NEXT_PAYPAL_FEE_PCT, 3.49),
-            paypalFeeFixedCents: int(env.BILLING_NEXT_PAYPAL_FEE_CENTS, 49),
-            paypalRoundCents: int(env.BILLING_NEXT_PAYPAL_ROUND_CENTS, 5),
+            creatorFeePct: num(env.BILLING_NEXT_CREATOR_FEE_PCT, 0),
+            processingFeePct: num(env.BILLING_NEXT_PROCESSING_FEE_PCT, 0),
+            processingFeeFixedCents: int(env.BILLING_NEXT_PROCESSING_FEE_CENTS, 0),
+            paypalFeePct: num(env.BILLING_NEXT_PAYPAL_FEE_PCT, 0),
+            paypalFeeFixedCents: int(env.BILLING_NEXT_PAYPAL_FEE_CENTS, 0),
+            paypalRoundCents: int(env.BILLING_NEXT_PAYPAL_ROUND_CENTS, 1),
+            paypalPromoFirst: Math.max(0, int(env.BILLING_NEXT_PAYPAL_PROMO_FIRST, 0)),
         },
 
         // Money rates (Live's current values are the defaults).
@@ -277,4 +295,4 @@ function loadConfig(env = process.env) {
     };
 }
 
-module.exports = { loadConfig, DEFAULT_PRICE_TIERS, USER_SUBJECT_RE, AUTHORITIES };
+module.exports = { VIBES_V2_TIERS, VIBES_V2_PACKS, loadConfig, DEFAULT_PRICE_TIERS, USER_SUBJECT_RE, AUTHORITIES };

@@ -14,7 +14,7 @@ const express = require('express');
 const TERMS_URL = 'https://openvibe.network/terms';
 const CONTACT = 'Contact@OpenVibe.Network';
 // The date the wording last changed. Rate changes show up on their own (the numbers are live).
-const WORDING_DATE = '2026-10-17';
+const WORDING_DATE = '2026-12-11';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = (cents) => `$${(cents / 100).toFixed(2)}`;
@@ -97,7 +97,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0
 ${d.next ? nextSection(d) : ''}
 <h2>Three kinds of currency</h2>
 <dl>
-<dt>Vibes</dt><dd>Bought with money and sent to creators as tips. ${usd(d.currencies.vibes.cash_value_per_100_cents)} of creator value per 100 Vibes. Only Vibes you <strong>received</strong> can be cashed out; Vibes you bought are for sending.</dd>
+<dt>Vibes</dt><dd>Your credit balance: bought with money, spent on OpenVibe and sent to creators as tips. ${usd(d.currencies.vibes.cash_value_per_100_cents)} of creator value per 100 Vibes. <strong>Vibes never expire.</strong> Only Vibes you <strong>received</strong> can be cashed out; Vibes you bought are for sending.</dd>
 <dt>OpenCoins</dt><dd>Earned across the network by watching, chatting and following. They cannot be bought, have no cash value and can never be withdrawn.</dd>
 <dt>Channel points</dt><dd>Earned in one creator's channel and spent there. No cash value, never withdrawable.</dd>
 </dl>

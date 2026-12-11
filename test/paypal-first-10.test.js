@@ -6,9 +6,14 @@
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/app');
 const intents = require('../server/ops/intents');
+// The 12-04 fair-fees schedule (par, a 5 % tip cut, the card and PayPal fees at checkout), set explicitly: Vibes v2
+// (12-11) made the defaults fee-free; these mechanisms stay and are tested as configured.
+const FAIR_FEES = { BILLING_NEXT_PRICE_TIERS: '[{"min":0,"usd_per_bit":0.01}]', BILLING_NEXT_MIN_PURCHASE_BITS: '100', BILLING_NEXT_CREATOR_FEE_PCT: '5',
+    BILLING_NEXT_PROCESSING_FEE_PCT: '2.9', BILLING_NEXT_PROCESSING_FEE_CENTS: '30', BILLING_NEXT_PAYPAL_FEE_PCT: '3.49', BILLING_NEXT_PAYPAL_FEE_CENTS: '49',
+    BILLING_NEXT_PAYPAL_ROUND_CENTS: '5' };
 
 (async () => {
-    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
+    const t = await boot({ env: { ...FAIR_FEES, BILLING_NEXT_PAYPAL_PROMO_FIRST: '10', BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
     try {
         await check('the first ten pay no fee on their first PayPal purchase, then the fee applies', async () => {
             const people = Array.from({ length: 11 }, (_, i) => t.user(9300 + i, `p${i}`));
@@ -32,7 +37,7 @@ const intents = require('../server/ops/intents');
             assert.strictEqual(card.fee_cents, 45, 'a card is not part of the promotion');
         });
         await check('an unfinished purchase does not use a place', async () => {
-            const t2 = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
+            const t2 = await boot({ env: { ...FAIR_FEES, BILLING_NEXT_PAYPAL_PROMO_FIRST: '10', BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing' } });
             try {
                 const a = t2.user(9400, 'a');
                 await intents.create(t2.ctx, { provider: 'paypal', kind: 'purchase', subject: a, bits: 100 });
