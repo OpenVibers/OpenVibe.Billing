@@ -44,7 +44,7 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
     await transfers.refund(t.ctx, { txnId: tip.txn.id, idempotencyKey: key('refund') });
     const hold = await require('../server/ops/credits').createHold(t.ctx, {
         subject: { type: 'user', id: alice.id }, max_nano_usd: '100000', rate_version: 'rc-activity',
-        request_fingerprint: 'fp-activity', idempotency_key: key('hold'),
+        request_fingerprint: 'fp-activity', idempotency_key: key('hold'), for_service: 'codes',
     });
     await require('../server/ops/credits').settleHold(t.ctx, {
         hold_id: hold.hold.hold_id, idempotency_key: key('settle'),
@@ -81,6 +81,7 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(ai.kind, 'balance');
         assert.ok(ai.detail.includes('qwen/qwen3-4b:q4_k_m@3f2a1c9'), ai.detail);
         assert.ok(ai.detail.includes('1 request'), ai.detail);
+        assert.ok(ai.detail.startsWith('Codes · '), `the service the person's yes paid for comes first: ${ai.detail}`);
         assert.strictEqual(ai.amount, '-104'); // 1000 input @ 1000/m = 1; 1000 output @ 3000/m = 3; +100 per request
         assert.ok(rows.every((x) => x.kind === 'balance' || x.kind === 'vibes'));
         // D13: Vibes are the Balance. After the settle, the whole cents the Balance held free went back to Vibes:
