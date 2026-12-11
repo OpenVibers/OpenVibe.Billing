@@ -6,6 +6,11 @@
 const assert = require('assert');
 const { boot, fund, check, done } = require('./helpers/app');
 const { createSchedule } = require('../server/rates');
+// The 12-04 fair-fees schedule (par, a 5 % tip cut, the card and PayPal fees at checkout), set explicitly: Vibes v2
+// (12-11) made the defaults fee-free; these mechanisms stay and are tested as configured.
+const FAIR_FEES = { BILLING_NEXT_PRICE_TIERS: '[{"min":0,"usd_per_bit":0.01}]', BILLING_NEXT_MIN_PURCHASE_BITS: '100', BILLING_NEXT_CREATOR_FEE_PCT: '5',
+    BILLING_NEXT_PROCESSING_FEE_PCT: '2.9', BILLING_NEXT_PROCESSING_FEE_CENTS: '30', BILLING_NEXT_PAYPAL_FEE_PCT: '3.49', BILLING_NEXT_PAYPAL_FEE_CENTS: '49',
+    BILLING_NEXT_PAYPAL_ROUND_CENTS: '5' };
 
 (async () => {
     await check('a scheduled change applies at its moment, without a restart', async () => {
@@ -21,7 +26,7 @@ const { createSchedule } = require('../server/rates');
     });
 
     // Before the day: the policy page announces it beside today's numbers.
-    const before = await boot({ env: { BILLING_NEXT_RATES_FROM: '2099-01-01T00:00:00Z' } });
+    const before = await boot({ env: { ...FAIR_FEES, BILLING_NEXT_RATES_FROM: '2099-01-01T00:00:00Z' } });
     try {
         await check('before its day: today\'s rates apply, and the policy page announces the change with its date', async () => {
             const j = await (await fetch(`${before.base}/policy.json`)).json();
@@ -42,7 +47,7 @@ const { createSchedule } = require('../server/rates');
     } finally { await before.close(); }
 
     // From the day on.
-    const t = await boot({ env: { BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing', BILLING_PAYPAL_PROMO_FIRST: '0' } });
+    const t = await boot({ env: { ...FAIR_FEES, BILLING_NEXT_RATES_FROM: '2020-01-01T00:00:00Z', BILLING_AUTHORITY: 'billing', BILLING_PAYPAL_PROMO_FIRST: '0' } });
     try {
         const fan = t.user(9101, 'fan');
         const creator = t.user(9102, 'creator');
@@ -70,7 +75,7 @@ const { createSchedule } = require('../server/rates');
             const i = r.json.intent || r.json;
             assert.deepStrictEqual([i.amount_cents, i.fee_cents, i.bits], [1059, 59, 1000]);
             const rates = await (await fetch(`${t.base}/api/v1/rates`)).json();
-            assert.deepStrictEqual(rates.packages.find((p) => p.bits === 1000), { bits: 1000, vibes: 10, price_cents: 1000, processing_fee_cents: 59, total_cents: 1059, paypal_fee_cents: 85, paypal_total_cents: 1085 });
+            assert.deepStrictEqual(rates.packages.find((p) => p.bits === 1000), { bits: 1000, vibes: 10, price_cents: 1000, credit_cents: 1000, in_price_cents: 0, processing_fee_cents: 59, total_cents: 1059, paypal_fee_cents: 85, paypal_total_cents: 1085 });
             assert.deepStrictEqual([rates.tips.creator_receives_pct, rates.processing_fee], [95, { pct: 2.9, cents: 30 }]);
             assert.ok(!rates.next);
             const j = await (await fetch(`${t.base}/policy.json`)).json();
