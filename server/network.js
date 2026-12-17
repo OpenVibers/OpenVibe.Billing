@@ -47,7 +47,7 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
         return data.results;
     }
 
-    /** A donation's ledger key never changes. Only show current names for that exact subject. */
+    /** The ledger recipient never changes. Only show current names for that exact subject. */
     function publicName(p, id) {
         if (!p || p.deleted || p.banned || p.merged || !p.subject || p.subject.type !== 'user'
             || p.subject.id !== id || typeof p.username !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(p.username)) return null;
@@ -57,10 +57,10 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
             ? usernames.displayUsername(p.username, p.display_name)
             : typeof p.display_name === 'string' && /^[A-Za-z0-9_.-]+$/.test(p.display_name)
                 && p.display_name.toLowerCase() === key ? p.display_name : p.username;
-        return { username: key, display_name: display };
+        return { subject_id: id, username: key, display_name: display };
     }
 
-    /** Subject ids → Map(subject id → { username, display_name } | null), for public names only. */
+    /** Subject ids → Map(subject id → { subject_id, username, display_name } | null), never a full profile. */
     async function profiles(subjectIds) {
         const out = new Map();
         const list = [...new Set(subjectIds.map(String))];

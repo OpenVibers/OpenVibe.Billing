@@ -14,9 +14,21 @@ ok(quest.site === 'OpenVibe.Quest', 'and its site in words');
 const refund = money.describe('Refund: A film', { site: 'live' });
 ok(refund.text === 'for a refund of A film' && refund.subject.name === 'A film', 'a media refund names the stream');
 
-const tip = money.describe('donation', { site: 'billing', subject: { name: '@bob', url: 'https://openvibe.live/@bob' } });
-ok(tip.text === 'for a tip to @bob', 'a tip names its creator');
-ok(tip.subject.url === 'https://openvibe.live/@bob', 'and links to them');
+const { labelFor } = require('../server/ops/activity');
+const id = 'usr_01JAB2C3D4E5F6G7H8J9K0MNPQ';
+const creator = { subject_id: id, username: 'bob' };
+const tip = labelFor({ type: 'donation', to_subject: id }, { creator });
+ok(tip.label === 'for a tip to @bob', 'a tip names its creator');
+ok(tip.subject.url === `https://openvibe.live/u/${id}`, 'and links to the immutable recipient');
+for (const type of ['donation', 'subscription', 'subscription_share']) {
+    ok(labelFor({ type, to_subject: id }, { creator }).subject.url === tip.subject.url, 'all creator lines share the same route');
+    for (const invalid of [null, 'bob', 'usr_bad', 'gst_' + id.slice(4), id + '/extra']) {
+        const row = labelFor({ type, to_subject: invalid }, { creator: { ...creator, subject_id: invalid } });
+        assert.deepStrictEqual(row.subject, { name: 'a creator', url: null });
+    }
+    const mismatch = labelFor({ type, to_subject: id }, { creator: { ...creator, subject_id: 'usr_01JAB2C3D4E5F6G7H8J9K0MNPZ' } });
+    assert.deepStrictEqual(mismatch.subject, { name: 'a creator', url: null });
+}
 
 const unknown = money.describe('nobody:declared-this', { site: 'fun' });
 ok(!unknown.known && unknown.text === 'for something on OpenVibe.Fun', 'an undeclared key never shows itself');

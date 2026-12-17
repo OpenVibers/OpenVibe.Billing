@@ -72,6 +72,22 @@ const { boot, fund, check, done } = require('./helpers/app');
         assert.strictEqual((await read()).status, 502);
         coins = 45;
     });
+    await check('the wallet sheet preserves the original recipient link on its recent activity', async () => {
+        const creator = t.user(303, 'jay');
+        const { txn } = await require('../server/ops/transfers').create(t.ctx, {
+            from: alice.id, to: creator.id, amount: 25, idempotencyKey: 'wallet-subject-1', actor: { type: 'service', id: 'tips' },
+        });
+        const row = async () => (await read()).json.recent_activity.find((x) => x.id === txn.id);
+        const saved = (await row()).subject;
+        assert.deepStrictEqual(saved, { name: '@jay', url: `https://openvibe.live/u/${creator.id}` });
+        t.user(304, 'jay');
+        t.network.publicProfiles.set(creator.id, { subject: creator, username: 'river', display_name: 'RiVer' });
+        const fresh = await row();
+        assert.deepStrictEqual(fresh.subject, { name: '@RiVer', url: saved.url });
+        assert.strictEqual(fresh.amount, '-25');
+        t.network.publicProfiles.set(creator.id, null);
+        assert.deepStrictEqual((await row()).subject, { name: 'a creator', url: null });
+    });
     await check('freeze preserves reads and shadow ledger is refused', async () => {
         await t.call('POST', '/api/v1/admin/freeze', { body: { on: true, reason: 'wallet test' } });
         const r = await read();

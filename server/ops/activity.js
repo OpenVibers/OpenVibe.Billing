@@ -7,10 +7,10 @@
  *
  * Each row is the public words (openvibe-contracts billing.money-reason@1): `label` is the phrase without the
  * amount ("for a tip to @alice"), `subject` is the thing it was for with its own name and address, and
- * `reason_key` is the ledger's own key for support. Only a creator's public name is read from Network; no other
- * subject id, email or project secret is in a row. Balance amounts are signed nano-USD decimal strings; Vibes are
- * signed whole integers.
+ * `reason_key` is the ledger's own key for support. Only the verified public creator link carries a recipient id;
+ * no email or project secret is in a row. Balance amounts are signed nano-USD decimal strings; Vibes are whole integers.
  */
+const { ids: subjectIds } = require('openvibe-contracts');
 const { fail, userSubject } = require('./common');
 const money = require('../money/reasons');
 
@@ -55,6 +55,24 @@ function appNameOf(m) {
     return app ? String(app).slice(0, APP_NAME_MAX) : null;
 }
 
+const CREATOR_TYPES = new Set(['donation', 'subscription', 'subscription_share']);
+
+// Both wallet readers resolve the ledger recipient, never a name from metadata.
+// A missing directory or an unbound legacy row must not hide the movement.
+async function creatorProfiles(ctx, rows) {
+    const targets = new Set();
+    for (const row of rows) {
+        if (CREATOR_TYPES.has(row.type) && subjectIds.isSubjectId('user', row.to_subject)) targets.add(row.to_subject);
+    }
+    if (targets.size && typeof ctx.network?.profiles === 'function') {
+        try {
+            const names = await ctx.network.profiles([...targets]);
+            if (names instanceof Map) return names;
+        } catch { /* neutral, unlinked wording */ }
+    }
+    return new Map();
+}
+
 function labelFor(t, { settlement, projectName, creator }) {
     const m = parseJson(t.metadata);
     const key = keyOf(t, m);
@@ -78,11 +96,15 @@ function labelFor(t, { settlement, projectName, creator }) {
         detail = 'Inventory';
     } else if (key === 'balance_transfer') {
         if (projectName) subject = { name: String(projectName).slice(0, 120), url: m.to_project_id ? `https://openvibe.services/projects/${encodeURIComponent(String(m.to_project_id))}` : null };
-    } else if (key === 'donation' || key === 'subscription' || key === 'subscription_share') {
-        if (creator?.username) subject = {
-            name: `@${creator.display_name || creator.username}`,
-            url: `https://openvibe.live/@${encodeURIComponent(creator.username)}`,
-        };
+    } else if (CREATOR_TYPES.has(key)) {
+        // A copied receipt may outlive this username. Even a cached projection
+        // must match the original ledger subject before it can supply a link.
+        if (creator?.username && creator.subject_id === t.to_subject && subjectIds.isSubjectId('user', t.to_subject)) {
+            subject = {
+                name: `@${creator.display_name || creator.username}`,
+                url: `https://openvibe.live/u/${encodeURIComponent(t.to_subject)}`,
+            };
+        }
         // A membership (ops/memberships.js) names its plan, and a promotion is its own line (ops/promotions.js).
         if (m.kind === 'membership') {
             const promo = m.promotion && typeof m.promotion === 'object' ? m.promotion : null;
@@ -140,13 +162,7 @@ async function activity(ctx, rawSubject, { limit = DEFAULT_LIMIT, before = null 
     const settlements = await db.prepare(`SELECT s.journal_id, s.attempts, h.for_service FROM credit_settlements s LEFT JOIN credit_holds h ON h.id = s.hold_id WHERE s.journal_id IN (${holes})`).all(...ids);
     const settlementOf = new Map(settlements.map((s) => [s.journal_id, { attempts: parseJson(s.attempts), forService: s.for_service || null }]));
 
-    // Public names for the creators a tip names, and the person's project names for a transfer. Both are best-effort:
-    // a Network hiccup must not hide the person's own movements.
-    const donationTargets = [...new Set(rows.filter((r) => r.type === 'donation' && r.to_subject).map((r) => r.to_subject))];
-    const names = new Map();
-    if (donationTargets.length && ctx.network && typeof ctx.network.profiles === 'function') {
-        try { for (const [k, v] of await ctx.network.profiles(donationTargets)) names.set(k, v); } catch { /* fall back to "a creator" */ }
-    }
+    const names = await creatorProfiles(ctx, rows);
     const projects = new Map();
     if (rows.some((r) => r.type === 'balance_transfer') && ctx.projects && typeof ctx.projects.administered === 'function') {
         try { for (const p of await ctx.projects.administered(subject)) projects.set(p.project_id, p.name); } catch { /* fall back to "a project" */ }
@@ -176,4 +192,4 @@ async function activity(ctx, rawSubject, { limit = DEFAULT_LIMIT, before = null 
     return { activity: out, next_before: more ? page[page.length - 1].id : null };
 }
 
-module.exports = { activity, labelFor };
+module.exports = { activity, labelFor, creatorProfiles };
