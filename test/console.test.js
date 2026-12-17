@@ -201,7 +201,7 @@ const DAY = 86_400_000;
         assert.match(root.text, /<nav aria-label="Billing"><a href="https:\/\/openvibe\.network\/my">Your Vibes<\/a><a href="\/policy">Prices and rules<\/a><a href="https:\/\/openvibe\.network">OpenVibe\.Network<\/a><\/nav>/);
         assert.ok(!/<script/i.test(root.text), 'the visitor page has no script either');
         assert.strictEqual(root.headers.get('cache-control'), 'no-store, no-transform');
-        assert.strictEqual((await get('/robots.txt')).text, 'User-agent: *\nAllow: /policy\nAllow: /prices\nDisallow: /\n', 'the console stays out of search; only the public policy and prices are allowed');
+        assert.strictEqual((await get('/robots.txt')).text, 'User-agent: *\nAllow: /policy\nAllow: /prices\nAllow: /docs$\nAllow: /openapi.json$\nAllow: /.well-known/agent.json$\nDisallow: /\n', 'the console stays out of search; only public policy, prices and exact descriptor paths are allowed');
     });
 
     await check('the staff session is not an API credential: /api/v1 still needs a service token', async () => {
