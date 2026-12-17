@@ -53,6 +53,22 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(body.next_since, null);
     });
 
+    await check('balance changes keep the saved recipient link across handle reuse', async () => {
+        const saved = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id).subject;
+        assert.deepStrictEqual(saved, { name: '@ann', url: `https://openvibe.live/u/${ann.id}` });
+        const replacement = t.user(103, 'ann');
+        t.network.publicProfiles.set(ann.id, { subject: { type: 'user', id: ann.id }, username: 'newann', display_name: 'NewAnn' });
+        try {
+            const movement = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id);
+            assert.deepStrictEqual(movement.subject, { name: '@NewAnn', url: saved.url });
+            assert.strictEqual(movement.delta, -100);
+            t.network.publicProfiles.set(ann.id, { subject: replacement, username: 'ann', display_name: 'Ann' });
+            const unavailable = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id);
+            assert.deepStrictEqual(unavailable.subject, { name: 'a creator', url: null });
+            assert.strictEqual(unavailable.delta, -100);
+        } finally { t.network.publicProfiles.delete(ann.id); }
+    });
+
     await check("a loss: the tip leaves as sent, and the creator's side is earned", async () => {
         const { body } = await get(bobToken);
         assert.strictEqual(body.moves[1].delta, -100);

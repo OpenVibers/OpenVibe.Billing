@@ -96,8 +96,12 @@ rate limited) is the person's own movement list for Network's wallet:
 - `kind` is `balance` (signed nano-USD decimal string) or `vibes` (signed whole integer);
 - a transaction that moves both (Get Vibes with Balance) has two rows with the same `id`, so the client groups them;
 - labels are plain words: Added money (the provider in detail), AI usage (the model and request count from the
-  settlement), Got Vibes, Tipped @name (the creator's public name only), Paid <app> (Vibes Pay), Moved to <project>,
+  settlement), Got Vibes, Tipped @name (the creator's public label), Paid <app> (Vibes Pay), Moved to <project>,
   Refund;
+- creator destinations on activity, wallet and balance-change rows use `https://openvibe.live/u/<usr_id>` only
+  when Network verifies the same user as the ledger recipient. A name change cannot retarget a saved link.
+  Unavailable or mismatched profiles read “a creator” with no link. The public URL is the only recipient identifier
+  in the row; labels and amounts do not carry it. Older Live releases without this route must not fall back to a handle;
 - only Balance (`usd_credit user:<usr_id>`) and spendable Vibes (`user_credit`) are read: never sandbox, another
   person's account, a project secret or an email.
 

@@ -5,7 +5,7 @@
  */
 const assert = require('assert');
 const crypto = require('crypto');
-const { boot, check, done } = require('./helpers/app');
+const { boot, fund: fundVibes, check, done } = require('./helpers/app');
 const { post } = require('../server/ledger');
 const { entry, A } = require('../server/ops/common');
 const { A_INF } = require('../server/ops/credits');
@@ -23,6 +23,7 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
     const bob = t.user(2, 'bob');
     t.network.addMembership(PRJ, alice.id, 'owner', false, 'Studio');
     const aliceToken = t.network.signUser({ subject_id: alice.id, username: 'alice' });
+    const recipientUrl = `https://openvibe.live/u/${bob.id}`;
     const bobToken = t.network.signUser({ subject_id: bob.id, username: 'bob' });
 
     const fund = (amount) => post(t.ctx, {
@@ -71,7 +72,7 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(byLabel('for adding money to your Balance')[0].amount, '3000000000');
         assert.strictEqual(byLabel('for moving money to Studio')[0].amount, '-300000000');
         assert.strictEqual(byLabel('for a tip to @bob')[0].amount, -25);
-        assert.deepStrictEqual(byLabel('for a tip to @bob')[0].subject, { name: '@bob', url: 'https://openvibe.live/@bob' });
+        assert.deepStrictEqual(byLabel('for a tip to @bob')[0].subject, { name: '@bob', url: recipientUrl });
         assert.deepStrictEqual(byLabel('for moving money to Studio')[0].subject && byLabel('for moving money to Studio')[0].subject.name, 'Studio');
         assert.strictEqual(byLabel('for a refund')[0].reason_key, 'refund');
         assert.strictEqual(byLabel('for a refund')[0].amount, 25);
@@ -115,8 +116,52 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         for (const id of [topup.txn.id, moved.transaction_id, got.transaction_id, tip.txn.id, paid.txn.id]) assert.ok(myIds.has(id), id);
         assert.ok(!theirs.body.activity.some((x) => myIds.has(x.id)), 'bob sees none of alice\'s transactions');
         assert.ok(!theirs.text.includes(alice.id), 'no other person\'s subject id');
-        assert.ok(!mine.text.includes(bob.id), 'a tip names the creator by public name only');
-        assert.ok(!/usr_[0-9A-HJKMNP-TV-Z]{26}/.test(mine.text), 'no subject ids in the activity text');
+        // The public destination is the only place a recipient id belongs. No sender,
+        // other subject, id field, label or unrelated transaction may carry one.
+        assert.deepStrictEqual(mine.body.activity.filter((row) => row.subject?.url === recipientUrl).map((row) => row.id), [tip.txn.id]);
+        assert.ok(!/usr_[0-9A-HJKMNP-TV-Z]{26}/.test(mine.text.replace(recipientUrl, '')), 'no ids outside the one recipient link');
+    });
+
+    await check('a saved tip link and a fresh one identify the same creator after handle reuse', async () => {
+        const saved = (await get(aliceToken)).body.activity.find((x) => x.id === tip.txn.id).subject;
+        assert.deepStrictEqual(saved, { name: '@bob', url: recipientUrl });
+        const replacement = t.user(8, 'bob');
+        const projection = { subject: bob, username: 'othername', display_name: 'OtherName' };
+        const line = async (p) => {
+            t.network.publicProfiles.set(bob.id, p);
+            const response = await get(aliceToken);
+            assert.strictEqual(response.status, 200);
+            assert.ok(!response.text.includes(replacement.id));
+            const movement = response.body.activity.find((x) => x.id === tip.txn.id);
+            assert.strictEqual(movement.amount, -25);
+            return movement.subject;
+        };
+        const unknown = { name: 'a creator', url: null };
+        try {
+            assert.deepStrictEqual(await line(projection), { name: '@OtherName', url: saved.url });
+            assert.deepStrictEqual(t.network.resolveCalls.at(-1), { subject_ids: [bob.id] });
+            assert.deepStrictEqual(await line({ ...projection, display_name: 'Administrator' }), { name: '@othername', url: saved.url });
+            for (const invalid of [null, { deleted: true }, { banned: true }, { merged: true }, { subject: null },
+                { subject: replacement }, { subject: { type: 'guest', id: bob.id } }]) {
+                assert.deepStrictEqual(await line(invalid && { ...projection, ...invalid }), unknown);
+            }
+            t.network.state.down = true;
+            assert.deepStrictEqual(await line(projection), unknown, 'no fallback to a saved name or id on outage');
+        } finally {
+            t.network.state.down = false;
+            t.network.publicProfiles.delete(bob.id);
+        }
+    });
+
+    await check('a creator subscription resolves without any tip on the same page', async () => {
+        const fan = t.user(9, 'fern');
+        const creator = t.user(10, 'tess');
+        const token = t.network.signUser({ subject_id: fan.id });
+        await fundVibes(t, fan, 1000);
+        const r = await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: fan, streamer: creator, source: 'credit' } });
+        assert.strictEqual(r.status, 201, r.text);
+        const activity = (await get(token)).body.activity.find((x) => x.id === r.json.transaction.id);
+        assert.deepStrictEqual(activity.subject, { name: '@tess', url: `https://openvibe.live/u/${creator.id}` });
     });
 
     await check('pagination uses the last transaction id as the cursor', async () => {

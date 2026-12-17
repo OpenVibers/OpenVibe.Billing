@@ -35,6 +35,7 @@ async function startNetwork() {
     const resolveCalls = [];
     const grants = [];
     const memberships = [];      // { project_id, subject, role, archived, name }
+    const publicProfiles = new Map(); // versioned projection fixture, including deleted/missing subjects
     const publicNames = new Map(); // subject id -> username (the public name only)
     const projects = [];         // { id, name, owner, archived_at }
     const apps = [];             // { id, project_id, name, environment, icon }
@@ -187,6 +188,7 @@ async function startNetwork() {
             const results = {};
             if (Array.isArray(body.subject_ids)) {
                 for (const id of body.subject_ids) {
+                    if (publicProfiles.has(id)) { results[id] = publicProfiles.get(id); continue; }
                     results[String(id)] = publicNames.has(String(id))
                         ? { subject: { type: 'user', id: String(id) }, username: publicNames.get(String(id)), display_name: publicNames.get(String(id)) }
                         : null;
@@ -205,7 +207,7 @@ async function startNetwork() {
     issuer = url;
     // A person's Network session token, as the browser holds it (the shared navbar sends it).
     const signUser = (u) => userToken({ role: 'user', username: 'someone', nowMs: Date.now(), ...u });
-    return { url, publicPem, signService, signApp, signUser, signAssertion, addUser, addMembership, addProject, addApp, memberships, projects, apps, publicNames, authorize, revoked, legacy, resolveCalls, grants, state, close: () => new Promise((r) => server.close(r)) };
+    return { url, publicPem, signService, signApp, signUser, signAssertion, addUser, addMembership, addProject, addApp, memberships, projects, apps, publicNames, publicProfiles, authorize, revoked, legacy, resolveCalls, grants, state, close: () => new Promise((r) => server.close(r)) };
 }
 
 async function startStripe() {

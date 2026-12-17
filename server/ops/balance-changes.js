@@ -19,7 +19,7 @@
  */
 const { fail, userSubject, A } = require('./common');
 const { balance } = require('../ledger');
-const { labelFor } = require('./activity');
+const { labelFor, creatorProfiles } = require('./activity');
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
@@ -99,11 +99,7 @@ async function changes(ctx, rawSubject, { currency = 'vibes', since = null, limi
         WHERE t.id IN (${holes}) AND ${TOUCH_VIBES}
         ORDER BY t.created_at ASC, t.id ASC, a.kind`).all(...windowIds, subject, subject);
 
-    const donationTargets = [...new Set(rows.filter((r) => r.type === 'donation' && r.to_subject).map((r) => r.to_subject))];
-    const names = new Map();
-    if (donationTargets.length && ctx.network && typeof ctx.network.profiles === 'function') {
-        try { for (const [k, v] of await ctx.network.profiles(donationTargets)) names.set(k, v); } catch { /* fall back to "a creator" */ }
-    }
+    const names = await creatorProfiles(ctx, rows);
 
     const byTxn = new Map();
     for (const r of rows) {
@@ -119,7 +115,7 @@ async function changes(ctx, rawSubject, { currency = 'vibes', since = null, limi
         const cur = byTxn.get(id);
         if (!cur || cur.vibes === 0) continue;
         const creator = names.get(cur.txn.to_subject);
-        const d = labelFor(cur.txn, { settlement: undefined, projectName: null, creatorName: creator && creator.username ? creator.username : null });
+        const d = labelFor(cur.txn, { settlement: undefined, projectName: null, creator });
         const part = partOf({ net: cur.vibes, type: cur.txn.type, kinds: cur.kinds });
         parts[part] += cur.vibes;
         moves.push({
