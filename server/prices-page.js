@@ -8,6 +8,7 @@
 const express = require('express');
 const priceBook = require('./ops/price-book');
 const promotions = require('./ops/promotions');
+const { forAgents } = require('./agent-discovery');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(require('openvibe-shared/app-icon').favicon({ site: 'network' })).replace(/'/g, '%27');
@@ -79,6 +80,7 @@ ${past}
 <h2>Tips, purchases and cashouts</h2>
 <p>What you pay for Vibes, what creators receive from tips and subscriptions, and how cashouts and refunds work are on <a href="/policy">the billing policy</a>. 1.00 Vibes is $1.</p>
 <p class="meta">Machine-readable: <a href="/api/v1/prices">/api/v1/prices</a>. A change is announced before it applies, and never raises a price you already have.</p>
+${forAgents()}
 </main></body></html>`;
 }
 
