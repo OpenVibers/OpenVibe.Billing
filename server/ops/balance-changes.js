@@ -119,7 +119,7 @@ async function changes(ctx, rawSubject, { currency = 'vibes', since = null, limi
         const cur = byTxn.get(id);
         if (!cur || cur.vibes === 0) continue;
         const creator = names.get(cur.txn.to_subject);
-        const d = labelFor(cur.txn, { settlement: undefined, projectName: null, creatorName: creator && creator.username ? creator.username : null });
+        const d = labelFor(cur.txn, { settlement: undefined, projectName: null, creator });
         const part = partOf({ net: cur.vibes, type: cur.txn.type, kinds: cur.kinds });
         parts[part] += cur.vibes;
         moves.push({

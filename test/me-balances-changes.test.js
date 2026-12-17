@@ -53,6 +53,15 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(body.next_since, null);
     });
 
+    await check("balance changes show capitalization but link to the canonical username", async () => {
+        t.network.publicProfiles.set(ann.id, { subject: { type: 'user', id: ann.id }, username: 'newann', display_name: 'NewAnn' });
+        try {
+            const movement = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id);
+            assert.deepStrictEqual(movement.subject, { name: '@NewAnn', url: 'https://openvibe.live/@newann' });
+            assert.strictEqual(movement.delta, -100);
+        } finally { t.network.publicProfiles.delete(ann.id); }
+    });
+
     await check("a loss: the tip leaves as sent, and the creator's side is earned", async () => {
         const { body } = await get(bobToken);
         assert.strictEqual(body.moves[1].delta, -100);

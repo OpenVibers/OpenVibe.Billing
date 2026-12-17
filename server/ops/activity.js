@@ -55,7 +55,7 @@ function appNameOf(m) {
     return app ? String(app).slice(0, APP_NAME_MAX) : null;
 }
 
-function labelFor(t, { settlement, projectName, creatorName }) {
+function labelFor(t, { settlement, projectName, creator }) {
     const m = parseJson(t.metadata);
     const key = keyOf(t, m);
     let subject = null;
@@ -79,7 +79,10 @@ function labelFor(t, { settlement, projectName, creatorName }) {
     } else if (key === 'balance_transfer') {
         if (projectName) subject = { name: String(projectName).slice(0, 120), url: m.to_project_id ? `https://openvibe.services/projects/${encodeURIComponent(String(m.to_project_id))}` : null };
     } else if (key === 'donation' || key === 'subscription' || key === 'subscription_share') {
-        if (creatorName) subject = { name: `@${creatorName}`, url: `https://openvibe.live/@${encodeURIComponent(String(creatorName))}` };
+        if (creator?.username) subject = {
+            name: `@${creator.display_name || creator.username}`,
+            url: `https://openvibe.live/@${encodeURIComponent(creator.username)}`,
+        };
         // A membership (ops/memberships.js) names its plan, and a promotion is its own line (ops/promotions.js).
         if (m.kind === 'membership') {
             const promo = m.promotion && typeof m.promotion === 'object' ? m.promotion : null;
@@ -165,7 +168,7 @@ async function activity(ctx, rawSubject, { limit = DEFAULT_LIMIT, before = null 
         let projectName = null;
         if (cur.txn.type === 'balance_transfer') projectName = projects.get(meta.to_project_id) || null;
         const creator = names.get(cur.txn.to_subject);
-        const d = labelFor(cur.txn, { settlement: settlementOf.get(t.id), projectName, creatorName: creator && creator.username ? creator.username : null });
+        const d = labelFor(cur.txn, { settlement: settlementOf.get(t.id), projectName, creator });
         const common = { label: d.label, detail: d.detail, subject: d.subject, reason_key: d.reason_key };
         if (cur.nano !== 0n) out.push({ id: t.id, at: t.created_at, kind: 'balance', amount: cur.nano.toString(), ...common });
         if (cur.vibes !== 0) out.push({ id: t.id, at: t.created_at, kind: 'vibes', amount: cur.vibes, ...common });

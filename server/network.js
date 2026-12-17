@@ -13,7 +13,7 @@
  *             network.project.member.read) and one membership (GET /internal/projects/:id/members/:subject),
  *             with Billing's own service token
  */
-const { serviceAuth } = require('openvibe-contracts');
+const { serviceAuth, usernames } = require('openvibe-contracts');
 const { createNetworkKeys } = require('openvibe-sdk/auth');
 
 const BATCH = 500;
@@ -36,15 +36,28 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
 
     async function post(body, retried = false) {
         const res = await fetchImpl(`${base}/internal/identity/resolve-batch`, {
-            method: 'POST',
+            method: 'POST', redirect: 'error',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(await tokens.authHeaders()) },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(10000),
         });
         if (res.status === 401 && !retried) { tokens.invalidate(); return await post(body, true); }
         const data = await res.json().catch(() => null);
-        if (!res.ok || !data || typeof data.results !== 'object') throw new Error(`resolve-batch ${res.status}: ${(data && (data.detail || data.error)) || 'bad response'}`);
+        if (!res.ok || !data || !data.results || typeof data.results !== 'object') throw new Error(`resolve-batch ${res.status}: ${(data && (data.detail || data.error)) || 'bad response'}`);
         return data.results;
+    }
+
+    /** A donation's ledger key never changes. Only show current names for that exact subject. */
+    function publicName(p, id) {
+        if (!p || p.deleted || p.banned || p.merged || !p.subject || p.subject.type !== 'user'
+            || p.subject.id !== id || typeof p.username !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(p.username)) return null;
+        const key = p.username.toLowerCase();
+        // During the Contracts rollout an older Network build can still supply arbitrary labels.
+        const display = usernames?.displayUsername
+            ? usernames.displayUsername(p.username, p.display_name)
+            : typeof p.display_name === 'string' && /^[A-Za-z0-9_.-]+$/.test(p.display_name)
+                && p.display_name.toLowerCase() === key ? p.display_name : p.username;
+        return { username: key, display_name: display };
     }
 
     /** Subject ids → Map(subject id → { username, display_name } | null), for public names only. */
@@ -55,10 +68,7 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
             const chunk = list.slice(i, i + BATCH);
             const results = await post({ subject_ids: chunk });
             for (const k of chunk) {
-                const p = results[k];
-                out.set(k, p && p.subject && p.subject.type === 'user'
-                    ? { username: typeof p.username === 'string' ? p.username : null, display_name: typeof p.display_name === 'string' ? p.display_name : null }
-                    : null);
+                out.set(k, publicName(results[k], k));
             }
         }
         return out;

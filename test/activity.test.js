@@ -119,6 +119,28 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         assert.ok(!/usr_[0-9A-HJKMNP-TV-Z]{26}/.test(mine.text), 'no subject ids in the activity text');
     });
 
+    await check('a rename changes only a current public label, never the tip recipient or its transaction', async () => {
+        const projection = { subject: { type: 'user', id: bob.id }, username: 'othername', display_name: 'OtherName' };
+        const line = async (p) => {
+            t.network.publicProfiles.set(bob.id, p);
+            const response = await get(aliceToken);
+            assert.equal(response.status, 200);
+            assert.ok(!response.text.includes(bob.id));
+            const movement = response.body.activity.find((x) => x.id === tip.txn.id);
+            assert.equal(movement.amount, -25);
+            return movement.subject;
+        };
+        try {
+            // Somebody else now has the old username. No lookup by that name is meaningful.
+            t.user(8, 'bob');
+            assert.deepStrictEqual(await line(projection), { name: '@OtherName', url: 'https://openvibe.live/@othername' });
+            assert.deepStrictEqual(await line({ ...projection, display_name: 'Administrator' }), { name: '@othername', url: 'https://openvibe.live/@othername' });
+            assert.deepStrictEqual(await line({ ...projection, deleted: true }), { name: 'a creator', url: null });
+            assert.deepStrictEqual(await line({ ...projection, banned: true }), { name: 'a creator', url: null });
+            assert.deepStrictEqual(await line({ ...projection, subject: { type: 'user', id: alice.id } }), { name: 'a creator', url: null });
+        } finally { t.network.publicProfiles.delete(bob.id); }
+    });
+
     await check('pagination uses the last transaction id as the cursor', async () => {
         const first = await get(aliceToken, '?limit=2');
         assert.strictEqual(first.status, 200, first.text);
