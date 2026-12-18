@@ -6,7 +6,7 @@
  * moved both (Get Vibes with Balance) has two rows with the same id, so the wallet can group them.
  *
  * Each row is the public words (openvibe-contracts billing.money-reason@1): `label` is the phrase without the
- * amount ("for a tip to @alice"), `subject` is the thing it was for with its own name and address, and
+ * amount ("for a tip to Alice"), `subject` is the thing it was for with its own name and address, and
  * `reason_key` is the ledger's own key for support. Only the verified public creator link carries a recipient id;
  * no email or project secret is in a row. Balance amounts are signed nano-USD decimal strings; Vibes are whole integers.
  */
@@ -101,7 +101,7 @@ function labelFor(t, { settlement, projectName, creator }) {
         // must match the original ledger subject before it can supply a link.
         if (creator?.username && creator.subject_id === t.to_subject && subjectIds.isSubjectId('user', t.to_subject)) {
             subject = {
-                name: `@${creator.display_name || creator.username}`,
+                name: creator.display_name ? String(creator.display_name) : `@${creator.username}`, // audit C: no bare @ before a display name; @ is for the handle fallback
                 url: `https://openvibe.live/u/${encodeURIComponent(t.to_subject)}`,
             };
         }
