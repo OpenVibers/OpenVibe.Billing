@@ -53,10 +53,14 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
             || p.subject.id !== id || typeof p.username !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(p.username)) return null;
         const key = p.username.toLowerCase();
         // During the Contracts rollout an older Network build can still supply arbitrary labels.
-        const display = usernames?.displayUsername
-            ? usernames.displayUsername(p.username, p.display_name)
-            : typeof p.display_name === 'string' && /^[A-Za-z0-9_.-]+$/.test(p.display_name)
-                && p.display_name.toLowerCase() === key ? p.display_name : p.username;
+        let display = null;
+        if (usernames?.displayUsername) {
+            const shown = usernames.displayUsername(p.username, p.display_name);
+            if (typeof p.display_name === 'string' && p.display_name !== '' && shown === p.display_name) display = shown;
+        } else if (typeof p.display_name === 'string' && /^[A-Za-z0-9_.-]+$/.test(p.display_name)
+            && p.display_name.toLowerCase() === key) {
+            display = p.display_name;
+        }
         return { subject_id: id, username: key, display_name: display };
     }
 
