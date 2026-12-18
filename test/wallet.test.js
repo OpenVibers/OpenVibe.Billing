@@ -83,7 +83,7 @@ const { boot, fund, check, done } = require('./helpers/app');
         t.user(304, 'jay');
         t.network.publicProfiles.set(creator.id, { subject: creator, username: 'river', display_name: 'RiVer' });
         const fresh = await row();
-        assert.deepStrictEqual(fresh.subject, { name: '@RiVer', url: saved.url });
+        assert.deepStrictEqual(fresh.subject, { name: 'RiVer', url: saved.url });
         assert.strictEqual(fresh.amount, '-25');
         t.network.publicProfiles.set(creator.id, null);
         assert.deepStrictEqual((await row()).subject, { name: 'a creator', url: null });

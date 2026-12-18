@@ -138,9 +138,10 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         };
         const unknown = { name: 'a creator', url: null };
         try {
-            assert.deepStrictEqual(await line(projection), { name: '@OtherName', url: saved.url });
+            assert.deepStrictEqual(await line(projection), { name: 'OtherName', url: saved.url }, 'a display name carries no bare @ (audit C)');
             assert.deepStrictEqual(t.network.resolveCalls.at(-1), { subject_ids: [bob.id] });
-            assert.deepStrictEqual(await line({ ...projection, display_name: 'Administrator' }), { name: '@othername', url: saved.url });
+            assert.deepStrictEqual(await line({ ...projection, display_name: 'Administrator' }), { name: '@othername', url: saved.url }, 'a rejected display name falls back to @username (13:57)');
+            assert.deepStrictEqual(await line({ ...projection, display_name: null }), { name: '@othername', url: saved.url }, 'a missing display name falls back to @username');
             for (const invalid of [null, { deleted: true }, { banned: true }, { merged: true }, { subject: null },
                 { subject: replacement }, { subject: { type: 'guest', id: bob.id } }]) {
                 assert.deepStrictEqual(await line(invalid && { ...projection, ...invalid }), unknown);
