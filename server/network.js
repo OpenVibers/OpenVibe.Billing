@@ -61,6 +61,10 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
             && p.display_name.toLowerCase() === key) {
             display = p.display_name;
         }
+        // Network fills a missing/rejected display name with the username itself, so a
+        // display identical to the username is ambiguous (supplied-equal or filled):
+        // treat it as no display name and let activity render the @handle form (13:57).
+        if (display != null && display === p.username) display = null;
         return { subject_id: id, username: key, display_name: display };
     }
 
