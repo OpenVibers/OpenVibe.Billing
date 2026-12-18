@@ -60,7 +60,7 @@ const key = (p) => `${p}:${crypto.randomBytes(8).toString('hex')}`;
         t.network.publicProfiles.set(ann.id, { subject: { type: 'user', id: ann.id }, username: 'newann', display_name: 'NewAnn' });
         try {
             const movement = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id);
-            assert.deepStrictEqual(movement.subject, { name: '@NewAnn', url: saved.url });
+            assert.deepStrictEqual(movement.subject, { name: 'NewAnn', url: saved.url });
             assert.strictEqual(movement.delta, -100);
             t.network.publicProfiles.set(ann.id, { subject: replacement, username: 'ann', display_name: 'Ann' });
             const unavailable = (await get(bobToken)).body.moves.find((x) => x.id === tip.txn.id);
