@@ -42,7 +42,10 @@ function promoRow(p) {
     return `<tr><th scope="row">${esc(p.title)}</th><td>${esc(p.percent_off)} % off</td><td>${esc(NAMES[p.item] || p.item)} · ${where}${who}</td><td>until ${esc(day(p.ends_at))}</td></tr>`;
 }
 
-function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network' } = {}) {
+function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network', bitsPerUsd = 100 } = {}) {
+    // The $1 figure is creator-side value at the value rate in force (bits per $1), derived, never hardcoded.
+    const perUsd = Number(bitsPerUsd) > 0 ? Number(bitsPerUsd) : 100;
+    const vibesPerDollar = (perUsd / 100).toFixed(2);
     const rows = current.map((p) => `<tr><th scope="row">${esc(NAMES[p.item] || p.item)}</th><td>${priceWords(p)}</td><td>${esc(p.note || '')}</td><td>${esc(day(p.effective_from))}</td></tr>`).join('');
     // history is { item: [versions] } (ops/price-book.js): every version that is not the one in force now.
     const all = Array.isArray(history) ? history : Object.values(history || {}).flat();
@@ -84,7 +87,7 @@ ${promotions.length ? `<h2>Promotions now</h2>
 <div class="card scroll" tabindex="0"><table><thead><tr><th>Promotion</th><th>Off</th><th>On</th><th>Ends</th></tr></thead><tbody>${promotions.map(promoRow).join('')}</tbody></table></div>` : ''}
 ${past}
 <h2>Tips, purchases, cashouts and refunds</h2>
-<p>What you pay for Vibes, what creators receive from tips and subscriptions, and how cashouts and refunds work are on <a href="/policy">the billing policy</a>. 1.00 Vibes is $1.</p>
+<p>What you pay for Vibes, what creators receive from tips and subscriptions, and how cashouts and refunds work are on <a href="/policy">the billing policy</a>. ${vibesPerDollar} Vibes is $1 of creator-side value.</p>
 <p class="meta">Machine-readable: <a href="/api/v1/prices">/api/v1/prices</a>. A change is announced before it applies, and never raises a price you already have.</p>
 ${forAgents()}
 </main></body></html>`;
@@ -96,7 +99,10 @@ function pricesRouter({ db, now = () => Date.now(), config = {} }) {
         try {
             const data = { rule: priceBook.RULE, current: await priceBook.current(db, now()), history: await priceBook.history(db), promotions: await promotions.running(db, now()) };
             res.setHeader('Cache-Control', 'public, max-age=300');
-            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl }));
+            // The value rate in force (scheduled rates once their day has come), as on /policy.
+            const next = config.ratesNext;
+            const inForce = !next || !Number.isFinite(next.from) || now() < next.from ? (config.rates || {}) : { ...(config.rates || {}), ...Object.fromEntries(Object.entries(next).filter(([k]) => k !== 'from')) };
+            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: inForce.bitsPerUsd }));
         } catch (err) { next(err); }
     });
     return r;
