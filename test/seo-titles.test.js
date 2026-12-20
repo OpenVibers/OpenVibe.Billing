@@ -15,8 +15,8 @@ const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&g
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || '');
 const metaOf = (html, name) => decode((html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`)) || [])[1] || '');
 
-const PRICES_TITLE = 'OpenVibe Prices: Every Plan, Fee & Rate in One Place';
-const PRICES_DESC = 'Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.';
+const PRICES_TITLE = 'OpenVibe Prices: Plans, Fees and Rates';
+const PRICES_DESC = "OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.";
 const DOCS_TITLE = 'OpenVibe Billing API: Public Prices, Plans & Rates';
 
 (async () => {
@@ -29,6 +29,10 @@ const DOCS_TITLE = 'OpenVibe Billing API: Public Prices, Plans & Rates';
         assert.strictEqual(metaOf(html, 'og:description'), PRICES_DESC);
         assert.strictEqual(metaOf(html, 'twitter:title'), PRICES_TITLE);
         assert.strictEqual(metaOf(html, 'twitter:description'), PRICES_DESC);
+        assert.ok(!PRICES_TITLE.includes('Every') && !PRICES_DESC.includes('Every price'), 'the headline no longer claims every charge is listed here');
+        assert.ok(PRICES_DESC.includes('Tips, purchases, cashouts and refunds follow the billing policy'), 'the four topics point to /policy');
+        assert.ok(html.includes('<h2>Tips, purchases, cashouts and refunds</h2>'), 'the closing section names all four topics');
+        assert.ok(!html.includes('Every price OpenVibe charges'), 'the lead no longer overclaims');
     });
 
     const t = await boot({ env: {} });
