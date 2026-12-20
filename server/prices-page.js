@@ -49,14 +49,14 @@ function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = '
     const older = all.filter((h) => h && !current.some((c) => c.item === h.item && c.effective_from === h.effective_from));
     const past = older.length ? `<h2>Before</h2><div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>From</th></tr></thead><tbody>${older.map((h) => `<tr><td>${esc(NAMES[h.item] || h.item)}</td><td>${priceWords(h)}</td><td>${esc(day(h.effective_from))}</td></tr>`).join('')}</tbody></table></div>` : '';
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place</title>
-<meta name="description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
-<meta property="og:title" content="OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place">
-<meta property="og:description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
+<title>OpenVibe Prices: Plans, Fees and Rates</title>
+<meta name="description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
+<meta property="og:title" content="OpenVibe Prices: Plans, Fees and Rates">
+<meta property="og:description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place">
-<meta name="twitter:description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
+<meta name="twitter:title" content="OpenVibe Prices: Plans, Fees and Rates">
+<meta name="twitter:description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
 <link rel="canonical" href="${esc(String(baseUrl).replace(/\/$/, ''))}/prices">
 <link rel="icon" type="image/svg+xml" href="${ICON_URI}">
 <link rel="alternate" type="application/json" href="/api/v1/prices">
@@ -75,7 +75,7 @@ td:nth-child(2){white-space:nowrap;color:var(--fg)}td{color:var(--muted)}
 @media (max-width:620px){thead{display:none}table,tbody,tr,th,td{display:block;width:100%}tr{padding:10px 0;border-bottom:1px solid var(--line)}tbody th,td{border:0;padding:2px 0}td:nth-child(2){font-weight:600}}
 </style></head><body><main>
 <h1>Prices</h1>
-<p class="lead">Every price OpenVibe charges: what it costs us, our margin and your price, read from the price book the ledger charges.</p>
+<p class="lead">OpenVibe's own charges: what they cost us, our margin and your price, read from the price book the ledger charges.</p>
 <p class="rule">${esc(rule)}</p>
 <h2>Now</h2>
 <div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>What it covers</th><th>Since</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No prices are set.</td></tr>'}</tbody></table></div>
@@ -83,7 +83,7 @@ ${promotions.length ? `<h2>Promotions now</h2>
 <p>Extra, for a while: each one has an end, shows as its own line on your receipt, and never raises a price.</p>
 <div class="card scroll" tabindex="0"><table><thead><tr><th>Promotion</th><th>Off</th><th>On</th><th>Ends</th></tr></thead><tbody>${promotions.map(promoRow).join('')}</tbody></table></div>` : ''}
 ${past}
-<h2>Tips, purchases and cashouts</h2>
+<h2>Tips, purchases, cashouts and refunds</h2>
 <p>What you pay for Vibes, what creators receive from tips and subscriptions, and how cashouts and refunds work are on <a href="/policy">the billing policy</a>. 1.00 Vibes is $1.</p>
 <p class="meta">Machine-readable: <a href="/api/v1/prices">/api/v1/prices</a>. A change is announced before it applies, and never raises a price you already have.</p>
 ${forAgents()}
