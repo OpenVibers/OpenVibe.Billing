@@ -40,7 +40,14 @@ function mount(app) {
     app.get('/openapi.json', (_req, res) => res.json(openapi));
     app.get('/docs', (_req, res) => res.type('html').send(
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        + '<title>Public Billing API · OpenVibe</title><main><h1>Public Billing API</h1><p>' + PURPOSE + '</p>'
+        + '<meta name="description" content="' + PURPOSE + '">'
+        + '<meta property="og:title" content="OpenVibe Billing API: Public Prices, Plans &amp; Rates">'
+        + '<meta property="og:description" content="' + PURPOSE + '">'
+        + '<meta property="og:type" content="website">'
+        + '<meta name="twitter:card" content="summary">'
+        + '<meta name="twitter:title" content="OpenVibe Billing API: Public Prices, Plans &amp; Rates">'
+        + '<meta name="twitter:description" content="' + PURPOSE + '">'
+        + '<title>OpenVibe Billing API: Public Prices, Plans &amp; Rates</title><main><h1>Public Billing API</h1><p>' + PURPOSE + '</p>'
         + '<p>No credentials are needed for these read-only requests. The published rates are not a transaction quote.</p><ul>'
         + resources.map(({ path, summary }) => '<li><a href="' + path + '"><code>GET ' + path + '</code></a>: ' + summary + '.</li>').join('')
         + '</ul><p>For fees and terms, see the <a href="/policy">billing policy</a>. For your own account, go to the '

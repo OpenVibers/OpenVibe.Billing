@@ -49,8 +49,14 @@ function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = '
     const older = all.filter((h) => h && !current.some((c) => c.item === h.item && c.effective_from === h.effective_from));
     const past = older.length ? `<h2>Before</h2><div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>From</th></tr></thead><tbody>${older.map((h) => `<tr><td>${esc(NAMES[h.item] || h.item)}</td><td>${priceWords(h)}</td><td>${esc(day(h.effective_from))}</td></tr>`).join('')}</tbody></table></div>` : '';
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Prices · OpenVibe</title>
+<title>OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place</title>
 <meta name="description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
+<meta property="og:title" content="OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place">
+<meta property="og:description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="OpenVibe Prices: Every Plan, Fee &amp; Rate in One Place">
+<meta name="twitter:description" content="Every price OpenVibe charges: what it costs us, our margin and your price. The price when you joined is the most you will pay.">
 <link rel="canonical" href="${esc(String(baseUrl).replace(/\/$/, ''))}/prices">
 <link rel="icon" type="image/svg+xml" href="${ICON_URI}">
 <link rel="alternate" type="application/json" href="/api/v1/prices">
