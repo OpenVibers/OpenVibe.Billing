@@ -9,6 +9,7 @@ const express = require('express');
 const priceBook = require('./ops/price-book');
 const promotions = require('./ops/promotions');
 const { forAgents } = require('./agent-discovery');
+const { createSchedule } = require('./rates');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(require('openvibe-shared/app-icon').favicon({ site: 'network' })).replace(/'/g, '%27');
@@ -42,10 +43,12 @@ function promoRow(p) {
     return `<tr><th scope="row">${esc(p.title)}</th><td>${esc(p.percent_off)} % off</td><td>${esc(NAMES[p.item] || p.item)} · ${where}${who}</td><td>until ${esc(day(p.ends_at))}</td></tr>`;
 }
 
-function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network', bitsPerUsd = 100 } = {}) {
-    // The $1 figure is creator-side value at the value rate in force (bits per $1), derived, never hardcoded.
+function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network', bitsPerUsd = 100, vibesScale = 0 } = {}) {
+    // The $1 figure is creator-side value at the effective rate and scale (the /api/v1/rates rule):
+    // bitsPerUsd bits are $1 of creator value, read at vibesScale (100 at scale 0, 1.00 at par scale 2).
     const perUsd = Number(bitsPerUsd) > 0 ? Number(bitsPerUsd) : 100;
-    const vibesPerDollar = (perUsd / 100).toFixed(2);
+    const scale = Math.max(0, Math.trunc(Number(vibesScale) || 0));
+    const vibesPerDollar = (perUsd / 10 ** scale).toFixed(scale);
     const rows = current.map((p) => `<tr><th scope="row">${esc(NAMES[p.item] || p.item)}</th><td>${priceWords(p)}</td><td>${esc(p.note || '')}</td><td>${esc(day(p.effective_from))}</td></tr>`).join('');
     // history is { item: [versions] } (ops/price-book.js): every version that is not the one in force now.
     const all = Array.isArray(history) ? history : Object.values(history || {}).flat();
@@ -99,10 +102,9 @@ function pricesRouter({ db, now = () => Date.now(), config = {} }) {
         try {
             const data = { rule: priceBook.RULE, current: await priceBook.current(db, now()), history: await priceBook.history(db), promotions: await promotions.running(db, now()) };
             res.setHeader('Cache-Control', 'public, max-age=300');
-            // The value rate in force (scheduled rates once their day has come), as on /policy.
-            const next = config.ratesNext;
-            const inForce = !next || !Number.isFinite(next.from) || now() < next.from ? (config.rates || {}) : { ...(config.rates || {}), ...Object.fromEntries(Object.entries(next).filter(([k]) => k !== 'from')) };
-            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: inForce.bitsPerUsd }));
+            // The effective rate and scale in force (scheduled rates once their day has come), as /api/v1/rates computes them.
+            const rt = config.rates ? createSchedule(config.rates, config.ratesNext, now) : {};
+            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: rt.bitsPerUsd, vibesScale: rt.vibesScale }));
         } catch (err) { next(err); }
     });
     return r;

@@ -1,12 +1,16 @@
 'use strict';
 /**
  * The prices page labels its $1 figure as creator-side value and derives the
- * Vibes amount from the configured value rate (bitsPerUsd), not a hardcoded $1.
+ * Vibes amount from the effective rate and scale (the /api/v1/rates rule):
+ * bitsPerUsd bits are $1 of creator value, read at the effective vibesScale —
+ * whole Vibes per creator dollar (100 at the current rate), and 1.00 only at
+ * par (scale 2, 100 bits per $1), before a scheduled switch to whole Vibes.
  */
 const assert = require('assert');
 const { renderPrices } = require('../server/prices-page');
+const { createSchedule } = require('../server/rates');
 
-const html = (bitsPerUsd) => renderPrices({ rule: 'r', current: [], history: {} }, { bitsPerUsd });
+const html = (rates) => renderPrices({ rule: 'r', current: [], history: {} }, rates);
 
 let failed = 0;
 const check = (name, fn) => {
@@ -14,18 +18,28 @@ const check = (name, fn) => {
     catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message}`); }
 };
 
-check('at the default rate the figure is labelled creator-side value', () => {
-    assert.ok(html(100).includes('1.00 Vibes is $1 of creator-side value'), 'default-rate wording');
-    assert.ok(html(undefined).includes('1.00 Vibes is $1 of creator-side value'), 'no rate passed still derives the default');
+check('whole-Vibes tiers: 100, 137 and 250 Vibes per creator dollar', () => {
+    assert.ok(html({ bitsPerUsd: 100, vibesScale: 0 }).includes('100 Vibes is $1 of creator-side value'), '100 bits/$1 at scale 0');
+    assert.ok(html({ bitsPerUsd: 137, vibesScale: 0 }).includes('137 Vibes is $1 of creator-side value'), '137 bits/$1 at scale 0');
+    assert.ok(html({ bitsPerUsd: 250, vibesScale: 0 }).includes('250 Vibes is $1 of creator-side value'), '250 bits/$1 at scale 0');
 });
 
-check('the figure derives from the configured rate', () => {
-    assert.ok(html(250).includes('2.50 Vibes is $1 of creator-side value'), '250 bits/$1 shows 2.50 Vibes');
-    assert.ok(!html(250).includes('1.00 Vibes is $1'), 'hardcoded figure gone at a non-default rate');
+check('1.00 only at par (scale 2)', () => {
+    assert.ok(html({ bitsPerUsd: 100, vibesScale: 2 }).includes('1.00 Vibes is $1 of creator-side value'), 'par reads 1.00');
+    assert.ok(!html({ bitsPerUsd: 100, vibesScale: 0 }).includes('1.00 Vibes is $1'), 'no 1.00 at whole-Vibes scale');
 });
 
-check('the bare unlabelled claim is gone', () => {
-    assert.ok(!html(100).includes('1.00 Vibes is $1.</p>'), 'old closing sentence replaced');
+check('before, at and after a scheduled switch the figure follows the effective rate', () => {
+    const base = { bitsPerUsd: 100, priceTiers: [{ min: 0, usd_per_bit: 0.01 }] }; // par: scale 2
+    const from = Date.parse('2026-12-11T00:00:00Z');
+    const next = { from, priceTiers: [{ min: 0, usd_per_bit: 0.02 }, { min: 500, usd_per_bit: 0.0119 }] }; // whole Vibes: scale 0
+    const figure = (now) => {
+        const rt = createSchedule(base, next, () => now);
+        return html({ bitsPerUsd: rt.bitsPerUsd, vibesScale: rt.vibesScale });
+    };
+    assert.ok(figure(from - 1).includes('1.00 Vibes is $1 of creator-side value'), 'before the switch: par');
+    assert.ok(figure(from).includes('100 Vibes is $1 of creator-side value'), 'at the switch: whole Vibes');
+    assert.ok(figure(from + 1000).includes('100 Vibes is $1 of creator-side value'), 'after the switch: whole Vibes');
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
