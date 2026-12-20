@@ -19,6 +19,15 @@ const { priceWords } = require('../server/prices-page');
     assert.strictEqual(priceWords({ kind: 'unit_price_nano', value: '100000000', unit: 'hour' }), '10¢ an hour');
     assert.strictEqual(priceWords({ kind: 'unit_price_nano', value: '4990000000', unit: 'month' }), '$4.99 a month');
 
+    // Chrome starts while the server boots: the two are independent and each pays its own startup. The
+    // launch is only awaited inside the Chrome check below, so a launch failure is still that check's failure.
+    let h = null;
+    try { h = require('openvibe-shared/browser-harness'); } catch { h = null; }
+    const wantChrome = !!(h && h.findChrome() && process.env.OV_SKIP_BROWSER !== '1');
+    const tmp = wantChrome ? fs.mkdtempSync(path.join(os.tmpdir(), 'ov-prices-')) : null;
+    const browserPromise = wantChrome ? h.launch({ tmpDir: tmp }) : null;
+    if (browserPromise) browserPromise.catch(() => {});
+
     const t = await boot({ env: {} });
     let html = '';
     await check('every price, in words, with the rule and both links', async () => {
@@ -39,23 +48,22 @@ const { priceWords } = require('../server/prices-page');
         assert.match(robots, /Allow: \/prices/);
     });
 
-    let h = null;
-    try { h = require('openvibe-shared/browser-harness'); } catch { h = null; }
-    if (h && h.findChrome() && process.env.OV_SKIP_BROWSER !== '1') {
+    if (wantChrome) {
         await check('in Chrome at 390 px: rows, no sideways scroll', async () => {
-            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-prices-'));
-            const browser = await h.launch({ tmpDir: tmp });
+            const browser = await browserPromise;
             try {
                 const ctx = await browser.newContext();
                 const p = await h.openPage(browser, ctx, { width: 390, height: 900 });
-                await p.goto(`${t.base}/prices`, { maxMs: 5000 });
+                // scrollWidth is read once the page is loaded (settle still waits out in-flight requests), not after 600 ms of quiet.
+                await p.goto(`${t.base}/prices`, { quietMs: 250, maxMs: 5000 });
                 const sw = await p.evaluate('document.documentElement.scrollWidth');
                 assert.ok(sw <= 390, `no sideways scroll (${sw})`);
                 if (process.env.OV_PRICES_SHOT) fs.writeFileSync(process.env.OV_PRICES_SHOT, Buffer.from((await p.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })).data, 'base64'));
                 await p.close();
-            } finally { await browser.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+            } finally { await browser.close(); }
         });
     }
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });
