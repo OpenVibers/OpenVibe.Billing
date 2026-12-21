@@ -174,7 +174,7 @@ async function createApp(opts = {}) {
         }
     });
     app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nAllow: /policy\nAllow: /prices\nAllow: /docs$\nAllow: /openapi.json$\nAllow: /.well-known/agent.json$\nDisallow: /\n'));
-    require('./agent-discovery').mount(app);
+    require('./agent-discovery').mount(app, { baseUrl: config.baseUrl });
     app.use(require('./policy').policyRouter({ config, now: ctx.now }));
     // Every price, in words, for people and search engines (plan AD.43 §4.2): /prices.
     app.use(require('./prices-page').pricesRouter({ db: ctx.db, now: ctx.now, config }));

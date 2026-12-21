@@ -26,7 +26,8 @@ const { policyData } = require('../server/policy');
         assert.strictEqual(r.status, 200);
         assert.match(r.headers.get('cache-control'), /public/);
         const html = await r.text();
-        assert.ok(!/<script/i.test(html), 'no scripts');
+        assert.ok(!/<script(?![^>]*type="application\/ld\+json")/i.test(html), 'no executable scripts');
+        assert.ok(html.includes('<script type="application/ld+json">'), 'the policy page carries JSON-LD');
         for (const s of ['$1.50', '$1.10', '33.3%', '9.1%', '$4.99', '31 days', '70%', '$3.49', '500 Vibes ($5.00)', '14 days', 'Contact@OpenVibe.Network', 'openvibe.live keeps the ledger']) {
             assert.ok(html.includes(s), `the page says ${s}`);
         }

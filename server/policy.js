@@ -10,6 +10,7 @@
  * Server-rendered, no scripts, no external requests: it is linked from the terms and the Codes docs.
  */
 const express = require('express');
+const seo = require('openvibe-shared/seo');
 
 const TERMS_URL = 'https://openvibe.network/terms';
 const CONTACT = 'Contact@OpenVibe.Network';
@@ -72,10 +73,18 @@ function renderPolicy(d, { baseUrl = 'https://billing.openvibe.network' } = {}) 
     const ledger = d.authority === 'billing'
         ? 'OpenVibe Billing keeps the ledger these rules apply to.'
         : 'Today openvibe.live keeps the ledger; it applies these same rules, and OpenVibe Billing will take over the ledger without changing them.';
+    const base = String(baseUrl).replace(/\/$/, '');
+    const description = 'What you pay, what creators receive, what OpenVibe keeps, and how cashouts, holds and refunds work.';
+    const jsonLd = [
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: `${base}/`, description }),
+        seo.jsonLd.webPage({ name: 'Billing policy · OpenVibe', url: `${base}/policy`, description, siteUrl: `${base}/`, dateModified: d.wording_date }),
+        seo.jsonLd.organization(),
+    ];
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Billing policy · OpenVibe</title>
-<meta name="description" content="What you pay, what creators receive, what OpenVibe keeps, and how cashouts, holds and refunds work.">
-<link rel="canonical" href="${esc(String(baseUrl).replace(/\/$/, ''))}/policy">
+<meta name="description" content="${esc(description)}">
+<link rel="canonical" href="${esc(base)}/policy">
+${jsonLd.map(seo.jsonLdTag).join('\n')}
 <link rel="icon" type="image/svg+xml" href="${ICON_URI}">
 <link rel="alternate" type="application/json" href="/policy.json">
 <style>

@@ -1,4 +1,5 @@
 'use strict';
+const seo = require('openvibe-shared/seo');
 
 const BASE = 'https://billing.openvibe.network';
 const PURPOSE = 'Read OpenVibe prices, plans, Vibes rates and billing policy. Account and payment data are not public.';
@@ -35,7 +36,14 @@ function forAgents() {
         + '<a href="/.well-known/agent.json">Agent descriptor</a></p></aside>';
 }
 
-function mount(app) {
+function mount(app, { baseUrl = BASE } = {}) {
+    const base = String(baseUrl || BASE).replace(/\/+$/, '');
+    const docsTitle = 'OpenVibe Billing API: Public Prices, Plans & Rates';
+    const docsJsonLd = [
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: base + '/', description: PURPOSE }),
+        seo.jsonLd.webPage({ type: 'TechArticle', name: docsTitle, url: base + '/docs', description: PURPOSE, siteUrl: base + '/' }),
+        seo.jsonLd.organization(),
+    ].map(seo.jsonLdTag).join('\n');
     app.get('/.well-known/agent.json', (_req, res) => res.json(descriptor));
     app.get('/openapi.json', (_req, res) => res.json(openapi));
     app.get('/docs', (_req, res) => res.type('html').send(
@@ -47,7 +55,8 @@ function mount(app) {
         + '<meta name="twitter:card" content="summary">'
         + '<meta name="twitter:title" content="OpenVibe Billing API: Public Prices, Plans &amp; Rates">'
         + '<meta name="twitter:description" content="' + PURPOSE + '">'
-        + '<title>OpenVibe Billing API: Public Prices, Plans &amp; Rates</title><main><h1>Public Billing API</h1><p>' + PURPOSE + '</p>'
+        + '<link rel="canonical" href="' + base + '/docs">'
+        + '<title>OpenVibe Billing API: Public Prices, Plans &amp; Rates</title>' + docsJsonLd + '<main><h1>Public Billing API</h1><p>' + PURPOSE + '</p>'
         + '<p>No credentials are needed for these read-only requests. The published rates are not a transaction quote.</p><ul>'
         + resources.map(({ path, summary }) => '<li><a href="' + path + '"><code>GET ' + path + '</code></a>: ' + summary + '.</li>').join('')
         + '</ul><p>For fees and terms, see the <a href="/policy">billing policy</a>. For your own account, go to the '
