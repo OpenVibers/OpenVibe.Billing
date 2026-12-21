@@ -7,7 +7,7 @@
  * par (scale 2, 100 bits per $1), before a scheduled switch to whole Vibes.
  */
 const assert = require('assert');
-const { renderPrices } = require('../server/prices-page');
+const { renderPrices, pricesMaxAge } = require('../server/prices-page');
 const { createSchedule } = require('../server/rates');
 
 const html = (rates) => renderPrices({ rule: 'r', current: [], history: {} }, rates);
@@ -40,6 +40,17 @@ check('before, at and after a scheduled switch the figure follows the effective 
     assert.ok(figure(from - 1).includes('1.00 Vibes is $1 of creator-side value'), 'before the switch: par');
     assert.ok(figure(from).includes('100 Vibes is $1 of creator-side value'), 'at the switch: whole Vibes');
     assert.ok(figure(from + 1000).includes('100 Vibes is $1 of creator-side value'), 'after the switch: whole Vibes');
+});
+
+check('cached /prices freshness ends at the scheduled switch (cold, warm, at, after)', () => {
+    const from = Date.parse('2026-12-11T00:00:00Z');
+    const cfg = { ratesNext: { from } };
+    assert.strictEqual(pricesMaxAge({}, from - 3600_000), 300, 'no switch scheduled: normal freshness');
+    assert.strictEqual(pricesMaxAge(cfg, from - 3600_000), 300, 'cold read an hour before: normal freshness');
+    assert.strictEqual(pricesMaxAge(cfg, from - 120_000), 120, 'warm read two minutes before: freshness ends at the boundary');
+    assert.strictEqual(pricesMaxAge(cfg, from - 500), 0, 'half a second before: no freshness across the boundary');
+    assert.strictEqual(pricesMaxAge(cfg, from), 0, 'at the boundary: revalidate');
+    assert.strictEqual(pricesMaxAge(cfg, from + 60_000), 300, 'after the switch: fresh page caches normally');
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

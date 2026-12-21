@@ -96,12 +96,24 @@ ${forAgents()}
 </main></body></html>`;
 }
 
+// /prices freshness never crosses a scheduled rate switch: a response cached
+// before the boundary must not still be fresh after it (the figure changes at
+// the switch). Before the switch, max-age ends at the boundary; at/after it,
+// the normal 300 s applies to the new figure.
+function pricesMaxAge(config = {}, nowMs = Date.now()) {
+    const from = config.ratesNext?.from;
+    if (!Number.isFinite(from)) return 300;
+    const secs = Math.floor((from - nowMs) / 1000);
+    if (secs < 0) return 300; // switch already in force: fresh page, normal freshness
+    return Math.min(300, secs);
+}
+
 function pricesRouter({ db, now = () => Date.now(), config = {} }) {
     const r = express.Router();
     r.get('/prices', async (req, res, next) => {
         try {
             const data = { rule: priceBook.RULE, current: await priceBook.current(db, now()), history: await priceBook.history(db), promotions: await promotions.running(db, now()) };
-            res.setHeader('Cache-Control', 'public, max-age=300');
+            res.setHeader('Cache-Control', `public, max-age=${pricesMaxAge(config, now())}`);
             // The effective rate and scale in force (scheduled rates once their day has come), as /api/v1/rates computes them.
             const rt = config.rates ? createSchedule(config.rates, config.ratesNext, now) : {};
             res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: rt.bitsPerUsd, vibesScale: rt.vibesScale }));
@@ -110,4 +122,4 @@ function pricesRouter({ db, now = () => Date.now(), config = {} }) {
     return r;
 }
 
-module.exports = { pricesRouter, renderPrices, priceWords };
+module.exports = { pricesRouter, renderPrices, priceWords, pricesMaxAge };
