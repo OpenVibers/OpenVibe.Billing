@@ -6,9 +6,10 @@
  * on tips and purchases are (/policy). The same list is JSON at /api/v1/prices.
  */
 const express = require('express');
+const seo = require('openvibe-shared/seo');
 const priceBook = require('./ops/price-book');
 const promotions = require('./ops/promotions');
-const { forAgents } = require('./agent-discovery');
+const { forAgents, publicSiteUrl } = require('./agent-discovery');
 const { createSchedule } = require('./rates');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,17 +54,26 @@ function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = '
     // history is { item: [versions] } (ops/price-book.js): every version that is not the one in force now.
     const all = Array.isArray(history) ? history : Object.values(history || {}).flat();
     const older = all.filter((h) => h && !current.some((c) => c.item === h.item && c.effective_from === h.effective_from));
+    const base = String(baseUrl).replace(/\/$/, '');
+    const site = publicSiteUrl(base);
+    const pricesDescription = "OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.";
+    const jsonLd = [
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: site, description: pricesDescription }),
+        seo.jsonLd.webPage({ name: 'OpenVibe Prices: Plans, Fees and Rates', url: `${base}/prices`, description: pricesDescription, siteUrl: site }),
+        seo.jsonLd.organization(),
+    ];
     const past = older.length ? `<h2>Before</h2><div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>From</th></tr></thead><tbody>${older.map((h) => `<tr><td>${esc(NAMES[h.item] || h.item)}</td><td>${priceWords(h)}</td><td>${esc(day(h.effective_from))}</td></tr>`).join('')}</tbody></table></div>` : '';
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OpenVibe Prices: Plans, Fees and Rates</title>
-<meta name="description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
+<meta name="description" content="${esc(pricesDescription)}">
 <meta property="og:title" content="OpenVibe Prices: Plans, Fees and Rates">
-<meta property="og:description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
+<meta property="og:description" content="${esc(pricesDescription)}">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="OpenVibe Prices: Plans, Fees and Rates">
-<meta name="twitter:description" content="OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.">
-<link rel="canonical" href="${esc(String(baseUrl).replace(/\/$/, ''))}/prices">
+<meta name="twitter:description" content="${esc(pricesDescription)}">
+<link rel="canonical" href="${esc(base)}/prices">
+${jsonLd.map(seo.jsonLdTag).join('\n')}
 <link rel="icon" type="image/svg+xml" href="${ICON_URI}">
 <link rel="alternate" type="application/json" href="/api/v1/prices">
 <style>

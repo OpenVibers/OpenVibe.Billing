@@ -1,8 +1,9 @@
 'use strict';
-// deploy/nginx/billing.openvibe.network.conf: everything is noindex except the public policy (/policy,
-// /policy.json, /robots.txt), which robots.txt allows and the app calls indexable. The server-wide
-// X-Robots-Tag used to cover it too (found by the browser check, OpenVibe.Host scripts/browser-check.js).
-// An add_header inside a location replaces the server's, so that location repeats the security headers.
+// deploy/nginx/billing.openvibe.network.conf: everything is noindex except the public pages (/policy,
+// /policy.json, /prices, /docs, /openapi.json, /robots.txt, /.well-known/agent.json), which robots.txt
+// allows and the app calls indexable. The server-wide X-Robots-Tag used to cover them too (found by the
+// browser check, OpenVibe.Host scripts/browser-check.js). An add_header inside a location replaces the
+// server's, so that location repeats the security headers.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -11,10 +12,10 @@ const conf = fs.readFileSync(path.join(__dirname, '..', 'deploy', 'nginx', 'bill
 const tls = conf.slice(conf.indexOf('listen 443'));
 const serverLevel = tls.slice(0, tls.indexOf('location'));
 assert.match(serverLevel, /add_header X-Robots-Tag "noindex, nofollow" always;/, 'the host is noindex by default');
-const m = tls.match(/location ~ \^\/\(policy\|policy\\\.json\|robots\\\.txt\)\$ \{([^}]*)\}/);
-assert.ok(m, 'a location for the public policy');
+const m = tls.match(/location ~ \^\/\(policy\|policy\\\.json\|prices\|docs\|openapi\\\.json\|robots\\\.txt\|\\\.well-known\/agent\\\.json\)\$ \{([^}]*)\}/);
+assert.ok(m, 'a location for the public indexable pages');
 const block = m[1];
-assert.ok(!/X-Robots-Tag/.test(block), 'the policy is indexable');
+assert.ok(!/X-Robots-Tag/.test(block), 'the public pages are indexable');
 assert.match(block, /add_header X-Content-Type-Options nosniff always;/);
 assert.match(block, /add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;/);
 assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:4600;/);
@@ -74,4 +75,4 @@ for (const p of ['/api/me/membership', '/api/me/membership/cancel']) {
     assert.ok(m && /limit_req /.test(m[1]) && /proxy_pass http:\/\/127\.0\.0\.1:4600;/.test(m[1]), `${p}: an exact, rate-limited location`);
 }
 assert.ok(!/location ~ "\^\/api\/me\/membership/.test(tls), 'no regex location for it');
-console.log('nginx vhost: the policy is indexable, the rest noindex; /api/me/vibes, /api/me/balance, /api/me/balance/transfers, /api/me/vibes/from-balance, /api/me/activity, /api/me/credits, /api/me/credits/topups, /api/me/balances/changes and /api/me/balances/read public; /api/v1/vibes/ public to apps (app tokens); the rest of /api/v1 loopback only');
+console.log('nginx vhost: policy/prices/docs/openapi/agent discovery are indexable, the rest noindex; /api/me/vibes, /api/me/balance, /api/me/balance/transfers, /api/me/vibes/from-balance, /api/me/activity, /api/me/credits, /api/me/credits/topups, /api/me/balances/changes and /api/me/balances/read public; /api/v1/vibes/ public to apps (app tokens); the rest of /api/v1 loopback only');
