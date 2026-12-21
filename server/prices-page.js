@@ -9,7 +9,7 @@ const express = require('express');
 const seo = require('openvibe-shared/seo');
 const priceBook = require('./ops/price-book');
 const promotions = require('./ops/promotions');
-const { forAgents } = require('./agent-discovery');
+const { forAgents, publicSiteUrl } = require('./agent-discovery');
 const { createSchedule } = require('./rates');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,10 +55,11 @@ function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = '
     const all = Array.isArray(history) ? history : Object.values(history || {}).flat();
     const older = all.filter((h) => h && !current.some((c) => c.item === h.item && c.effective_from === h.effective_from));
     const base = String(baseUrl).replace(/\/$/, '');
+    const site = publicSiteUrl(base);
     const pricesDescription = "OpenVibe's own prices: what they cost us, our margin and your price. Tips, purchases, cashouts and refunds follow the billing policy.";
     const jsonLd = [
-        seo.jsonLd.website({ name: 'OpenVibe Billing', url: `${base}/`, description: pricesDescription }),
-        seo.jsonLd.webPage({ name: 'OpenVibe Prices: Plans, Fees and Rates', url: `${base}/prices`, description: pricesDescription, siteUrl: `${base}/` }),
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: site, description: pricesDescription }),
+        seo.jsonLd.webPage({ name: 'OpenVibe Prices: Plans, Fees and Rates', url: `${base}/prices`, description: pricesDescription, siteUrl: site }),
         seo.jsonLd.organization(),
     ];
     const past = older.length ? `<h2>Before</h2><div class="card scroll" tabindex="0"><table><thead><tr><th>Item</th><th>Price</th><th>From</th></tr></thead><tbody>${older.map((h) => `<tr><td>${esc(NAMES[h.item] || h.item)}</td><td>${priceWords(h)}</td><td>${esc(day(h.effective_from))}</td></tr>`).join('')}</tbody></table></div>` : '';

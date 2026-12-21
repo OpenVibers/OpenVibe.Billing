@@ -11,6 +11,7 @@
  */
 const express = require('express');
 const seo = require('openvibe-shared/seo');
+const { publicSiteUrl } = require('./agent-discovery');
 
 const TERMS_URL = 'https://openvibe.network/terms';
 const CONTACT = 'Contact@OpenVibe.Network';
@@ -74,10 +75,11 @@ function renderPolicy(d, { baseUrl = 'https://billing.openvibe.network' } = {}) 
         ? 'OpenVibe Billing keeps the ledger these rules apply to.'
         : 'Today openvibe.live keeps the ledger; it applies these same rules, and OpenVibe Billing will take over the ledger without changing them.';
     const base = String(baseUrl).replace(/\/$/, '');
+    const site = publicSiteUrl(base);
     const description = 'What you pay, what creators receive, what OpenVibe keeps, and how cashouts, holds and refunds work.';
     const jsonLd = [
-        seo.jsonLd.website({ name: 'OpenVibe Billing', url: `${base}/`, description }),
-        seo.jsonLd.webPage({ name: 'Billing policy · OpenVibe', url: `${base}/policy`, description, siteUrl: `${base}/`, dateModified: d.wording_date }),
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: site, description }),
+        seo.jsonLd.webPage({ name: 'Billing policy · OpenVibe', url: `${base}/policy`, description, siteUrl: site, dateModified: d.wording_date }),
         seo.jsonLd.organization(),
     ];
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

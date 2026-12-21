@@ -3,6 +3,10 @@ const seo = require('openvibe-shared/seo');
 
 const BASE = 'https://billing.openvibe.network';
 const PURPOSE = 'Read OpenVibe prices, plans, Vibes rates and billing policy. Account and payment data are not public.';
+// The staff console owns `/` (noindex sign-in / SSO redirect). The public site identity every page's
+// JSON-LD points to is the reachable, indexable Prices page.
+const PUBLIC_SITE_PATH = '/prices';
+const publicSiteUrl = (baseUrl = BASE) => `${String(baseUrl || BASE).replace(/\/+$/, '')}${PUBLIC_SITE_PATH}`;
 
 // Only anonymous, read-only JSON endpoints actually served by the public vhost.
 // Internal ledger operations, webhooks, the staff console and customer data are not discovery surfaces.
@@ -38,10 +42,11 @@ function forAgents() {
 
 function mount(app, { baseUrl = BASE } = {}) {
     const base = String(baseUrl || BASE).replace(/\/+$/, '');
+    const site = publicSiteUrl(base);
     const docsTitle = 'OpenVibe Billing API: Public Prices, Plans & Rates';
     const docsJsonLd = [
-        seo.jsonLd.website({ name: 'OpenVibe Billing', url: base + '/', description: PURPOSE }),
-        seo.jsonLd.webPage({ type: 'TechArticle', name: docsTitle, url: base + '/docs', description: PURPOSE, siteUrl: base + '/' }),
+        seo.jsonLd.website({ name: 'OpenVibe Billing', url: site, description: PURPOSE }),
+        seo.jsonLd.webPage({ type: 'TechArticle', name: docsTitle, url: base + '/docs', description: PURPOSE, siteUrl: site }),
         seo.jsonLd.organization(),
     ].map(seo.jsonLdTag).join('\n');
     app.get('/.well-known/agent.json', (_req, res) => res.json(descriptor));
@@ -64,4 +69,4 @@ function mount(app, { baseUrl = BASE } = {}) {
     ));
 }
 
-module.exports = { mount, forAgents };
+module.exports = { mount, forAgents, publicSiteUrl, PUBLIC_SITE_PATH };
