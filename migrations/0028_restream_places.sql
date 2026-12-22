@@ -3,8 +3,9 @@
 -- plan-restream-tiers-1208.md step 3). A platform subscription paid in Vibes into OpenVibe's revenue (never a
 -- creator's), each period an entitlement of kind 'restream_places' (scope = the places it brings) that OpenVibe.Live
 -- reads with billing.entitlement.check, as it reads a membership's places.
--- No price row here: the product cannot be bought until the owner adds the price-book row 'restream.places' (unit month)
--- and turns BILLING_RESTREAM_PLACES on. Until then a quote answers 503 billing.plan_unavailable.
+-- No price row here: the product cannot be bought until the owner adds the price-book row 'restream.places' (unit month;
+-- a row in another unit is no price for it)
+-- and turns BILLING_RESTREAM_PLACES on. Until then a quote says why and a purchase answers 503 billing.plan_unavailable.
 CREATE TABLE restream_place_plans (
     id text COLLATE "C" PRIMARY KEY,                 -- rsp_<ULID>
     subject text COLLATE "C" NOT NULL,
@@ -13,7 +14,7 @@ CREATE TABLE restream_place_plans (
     auto_renew boolean NOT NULL DEFAULT true,
     period_start text COLLATE "C" NOT NULL,
     period_end text COLLATE "C" NOT NULL,
-    price_cents integer NOT NULL CHECK (price_cents >= 0),
+    price_cents integer NOT NULL CHECK (price_cents >= 0),  -- the monthly price the person approved: the most a renewal charges
     last_txn text COLLATE "C" REFERENCES transactions (id),
     cancelled_at text COLLATE "C",
     created_at text COLLATE "C" NOT NULL,

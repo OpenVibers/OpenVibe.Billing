@@ -49,11 +49,15 @@ async function priceFor(db, subject, plan, nowMs, { site = null } = {}) {
     return await itemPriceFor(db, subject, `membership.${plan}`, nowMs, { site, what: `the ${plan} membership` });
 }
 
-/** The same for any monthly price-book item (restream places too, ops/restream-places.js). */
-async function itemPriceFor(db, subject, item, nowMs, { site = null, what = item } = {}) {
+/**
+ * The same for any price-book item (restream places too, ops/restream-places.js). With `unit`, only a row priced in that
+ * unit is a price: a row in another unit (an hourly row for a monthly plan) is no price at all, never charged per month.
+ */
+async function itemPriceFor(db, subject, item, nowMs, { site = null, what = item, unit = null } = {}) {
     const mine = await priceBook.forSubject(db, subject, { nowMs });
     const row = mine.prices.find((p) => p.item === item && p.kind === 'unit_price_nano');
     if (!row) fail(503, 'billing.plan_unavailable', `${what} has no price yet`);
+    if (unit && (row.unit || null) !== unit) fail(503, 'billing.plan_unavailable', `${what} has no price per ${unit}`);
     const full = Math.ceil(Number(BigInt(row.value)) / 1e7);
     const member = Boolean(await of(db, subject, nowMs));
     const promo = await promotions.bestFor(db, { subject, item, site, member }, nowMs);

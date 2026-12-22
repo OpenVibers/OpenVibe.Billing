@@ -60,7 +60,8 @@ const TABLES = [
     { table: 'founders', subject: 'subject', file: 'founder.json', columns: ['rank', 'since', 'until', 'created_at'] },
     // Memberships (12-08): the plan and its periods are the person's; the charges are money records (kept).
     { table: 'memberships', subject: 'subject', file: 'memberships.json', columns: ['id', 'plan', 'status', 'auto_renew', 'period_start', 'period_end', 'price_cents', 'cancelled_at', 'created_at'], erase: { keep: ledger } },
-    // More restream places (12-07 §9): the plan and its periods are the person's; the charges are money records (kept).
+    // More restream places (12-07 §9): the plan and its periods are the person's; the charges are money records (kept),
+    // and erasing stops the renewals (extraErase below).
     { table: 'restream_place_plans', subject: 'subject', file: 'restream-places.json', columns: ['id', 'places', 'status', 'auto_renew', 'period_start', 'period_end', 'price_cents', 'cancelled_at', 'created_at'], erase: { keep: ledger } },
 ];
 
@@ -79,6 +80,8 @@ function create({ db, log = console } = {}) {
         extraErase: async (t, subjects, counts) => {
             // A promotion's list audience names people: an erased account leaves every list (ops/promotions.js).
             counts.add(counts.erased, 'promotion_audiences', await require('./ops/promotions').forget(t, subjects));
+            // An erased account is never charged again: its restream places stop renewing (the rows stay, money records).
+            await require('./ops/restream-places').stopForErasure(t, subjects, new Date().toISOString());
             for (const subject of subjects) {
                 counts.add(counts.retained, 'accounts', Number(await t.value('SELECT COUNT(*)::int FROM accounts WHERE owner_subject IN ($1, $2)', [subject, `user:${subject}`])) || 0);
             }

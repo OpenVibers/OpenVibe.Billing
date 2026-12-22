@@ -46,7 +46,7 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
             if (m.renewed.length || m.expired.length) console.log(`[Billing] membership sweep: ${m.renewed.length} renewed, ${m.expired.length} ended`);
             // More restream places renew on the same beat, only while the product is on (ops/restream-places.js).
             const rp = await require('./ops/restream-places').sweep(ctx);
-            if (rp.renewed.length || rp.expired.length) console.log(`[Billing] restream places sweep: ${rp.renewed.length} renewed, ${rp.expired.length} ended`);
+            if (rp.renewed.length || rp.expired.length || rp.retry.length || rp.failed.length) console.log(`[Billing] restream places sweep: ${rp.renewed.length} renewed, ${rp.expired.length} ended, ${rp.retry.length} waiting for Vibes, ${rp.failed.length} left for the next sweep`);
         });
         // Payments closed reaches the providers (ops/payments-drain.js): open checkouts withdrawn and Stripe's renewals
         // paused, on the sweep's beat and once shortly after boot. It writes no money, so the freeze does not stop the

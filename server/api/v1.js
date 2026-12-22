@@ -137,7 +137,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     }));
 
     // ── More restream places (the owner, 12-07 §9): a monthly plan paid in Vibes into OpenVibe's revenue ─────
-    // OpenVibe.Live quotes it on Go live and in its 402, and joins for the person; it reads the 'restream_places'
+    // OpenVibe.Live quotes it on Go live and in its 402, and buys for the person the offer they approved; it reads the 'restream_places'
     // entitlement (scope = the places) with the rest (GET /entitlements/:subject). Off until switched on and priced.
     r.get('/restream-places/:subject', ...read([CAP.subscription, CAP.entitlement], async (req, res) => {
         const site = typeof req.query.site === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(req.query.site) ? req.query.site : null;
@@ -147,7 +147,8 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const b = req.body || {};
         const subject = userSubject(b.subject, 'subject');
         await assertion.person(req, subject);
-        const out = await restreamPlaces.join(ctx, { subject, idempotencyKey: req.idempotencyKey, actor: actorOf(req), site: typeof b.site === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(b.site) ? b.site : null });
+        // offer: the quote's offer the person approved, sent back unchanged; Billing charges only that (ops/restream-places.js).
+        const out = await restreamPlaces.join(ctx, { subject, offer: b.offer, idempotencyKey: req.idempotencyKey, actor: actorOf(req), site: typeof b.site === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(b.site) ? b.site : null });
         res.status(out.replay ? 200 : 201).json({ plan: out.plan, ...(out.txn ? txnOut(out.txn) : {}) });
     }, limits.budget('billing.subscription.create', person('subject'))));
     r.post('/restream-places/cancel', ...write(CAP.subscription, async (req, res) => {
