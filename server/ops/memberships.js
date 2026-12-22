@@ -46,12 +46,17 @@ async function of(db, subject, nowMs) {
  * ones). { cents, full_cents, promotion: { id, title, percent_off, ends_at, off_cents } | null }.
  */
 async function priceFor(db, subject, plan, nowMs, { site = null } = {}) {
+    return await itemPriceFor(db, subject, `membership.${plan}`, nowMs, { site, what: `the ${plan} membership` });
+}
+
+/** The same for any monthly price-book item (restream places too, ops/restream-places.js). */
+async function itemPriceFor(db, subject, item, nowMs, { site = null, what = item } = {}) {
     const mine = await priceBook.forSubject(db, subject, { nowMs });
-    const row = mine.prices.find((p) => p.item === `membership.${plan}` && p.kind === 'unit_price_nano');
-    if (!row) fail(503, 'billing.plan_unavailable', `the ${plan} membership has no price yet`);
+    const row = mine.prices.find((p) => p.item === item && p.kind === 'unit_price_nano');
+    if (!row) fail(503, 'billing.plan_unavailable', `${what} has no price yet`);
     const full = Math.ceil(Number(BigInt(row.value)) / 1e7);
     const member = Boolean(await of(db, subject, nowMs));
-    const promo = await promotions.bestFor(db, { subject, item: `membership.${plan}`, site, member }, nowMs);
+    const promo = await promotions.bestFor(db, { subject, item, site, member }, nowMs);
     const out = promotions.applyCents(full, promo);
     if (!promo || !out.off_cents) return { cents: full, full_cents: full, promotion: null };
     return { cents: out.cents, full_cents: full, promotion: { id: promo.id, title: promo.title, percent_off: promo.percent_off, ends_at: promo.ends_at, off_cents: out.off_cents } };
@@ -175,4 +180,4 @@ async function sweep(ctx, { limit = 200 } = {}) {
     return out;
 }
 
-module.exports = { join, cancel, sweep, of, present, priceFor, priceCentsFor, PLANS, PERIOD_DAYS, KIND };
+module.exports = { join, cancel, sweep, of, present, priceFor, priceCentsFor, itemPriceFor, PLANS, PERIOD_DAYS, KIND };

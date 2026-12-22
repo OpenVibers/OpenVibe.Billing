@@ -109,6 +109,8 @@ function labelFor(t, { settlement, projectName, creator }) {
         if (m.kind === 'membership') {
             const promo = m.promotion && typeof m.promotion === 'object' ? m.promotion : null;
             detail = [`${titleCase(m.plan || '')} membership`.trim(), promo ? `${String(promo.title || 'Promotion').slice(0, 120)}: ${Number(promo.percent_off) || 0} % off` : ''].filter(Boolean).join(' · ');
+        } else if (m.kind === 'restream_places') {
+            detail = `Restream to ${Number(m.places) || 0} places`;
         }
     } else if (key === 'refund' || key === 'vibes_refund') {
         detail = 'Returned';

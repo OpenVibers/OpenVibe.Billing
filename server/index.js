@@ -43,6 +43,9 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
             // Memberships renew from Vibes on the same beat (ops/memberships.js).
             const m = await require('./ops/memberships').sweep(ctx);
             if (m.renewed.length || m.expired.length) console.log(`[Billing] membership sweep: ${m.renewed.length} renewed, ${m.expired.length} ended`);
+            // More restream places renew on the same beat, only while the product is on (ops/restream-places.js).
+            const rp = await require('./ops/restream-places').sweep(ctx);
+            if (rp.renewed.length || rp.expired.length) console.log(`[Billing] restream places sweep: ${rp.renewed.length} renewed, ${rp.expired.length} ended`);
         });
         if (config.jobs.reconcileIntervalMs > 0) {
             const reconcileNow = async () => await runScheduled(ctx, { keepDays: config.jobs.reconcileKeepDays });

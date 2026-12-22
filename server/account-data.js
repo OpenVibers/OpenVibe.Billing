@@ -60,6 +60,8 @@ const TABLES = [
     { table: 'founders', subject: 'subject', file: 'founder.json', columns: ['rank', 'since', 'until', 'created_at'] },
     // Memberships (12-08): the plan and its periods are the person's; the charges are money records (kept).
     { table: 'memberships', subject: 'subject', file: 'memberships.json', columns: ['id', 'plan', 'status', 'auto_renew', 'period_start', 'period_end', 'price_cents', 'cancelled_at', 'created_at'], erase: { keep: ledger } },
+    // More restream places (12-07 §9): the plan and its periods are the person's; the charges are money records (kept).
+    { table: 'restream_place_plans', subject: 'subject', file: 'restream-places.json', columns: ['id', 'places', 'status', 'auto_renew', 'period_start', 'period_end', 'price_cents', 'cancelled_at', 'created_at'], erase: { keep: ledger } },
 ];
 
 /** Accounts with their balances (a balance is the account's cached sum of ledger entries). */
