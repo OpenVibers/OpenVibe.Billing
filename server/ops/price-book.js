@@ -10,6 +10,8 @@
  *   lockOf(db, subject, { joinedAt })   the person's lock day: the earliest of their stored lock, the joined date the
  *                                       caller passes (never in the future) and now; stored the first time
  *   forSubject(db, subject, opts)       each item's value for that person: min(today's, the one on their lock day)
+ *   marginFor(db, subject, item, nowMs) one margin item's percent for that person now, the same rule, recording no
+ *                                       lock (a settle reads it); null when the book has no margin for the item
  *   add(db, row, actor)                 a new row (owner only, through the admin route)
  */
 const { BillingError } = require('../ledger');
@@ -73,6 +75,13 @@ async function lockOf(db, subject, { joinedAt = null, nowMs }) {
     return lockedAt;
 }
 
+/** The person's row of an item: today's, or the one on their lock day when it is lower (same kind and unit). */
+function pickRow(today, locked) {
+    // A row of another kind or unit is not comparable, so today's.
+    const comparable = locked && locked.kind === today.kind && (locked.unit || null) === (today.unit || null);
+    return comparable && BigInt(locked.value) < BigInt(today.value) ? locked : today;
+}
+
 async function forSubject(db, subject, { joinedAt = null, nowMs }) {
     const lockedAt = await lockOf(db, subject, { joinedAt, nowMs });
     const list = await rows(db);
@@ -80,13 +89,22 @@ async function forSubject(db, subject, { joinedAt = null, nowMs }) {
     const then = inForce(list, lockedAt);
     const prices = [];
     for (const [item, today] of now) {
-        const locked = then.get(item);
-        // Same kind and unit: the lower one is the person's. A row of another kind or unit is not comparable, so today's.
-        const comparable = locked && locked.kind === today.kind && (locked.unit || null) === (today.unit || null);
-        const pick = comparable && BigInt(locked.value) < BigInt(today.value) ? locked : today;
+        const pick = pickRow(today, then.get(item));
         prices.push({ ...present(pick), today: String(today.value), locked: pick !== today });
     }
     return { subject, locked_at: lockedAt, prices };
+}
+
+async function marginFor(db, subject, item, nowMs) {
+    const nowIso = iso(nowMs);
+    const stored = await db.prepare('SELECT locked_at FROM price_locks WHERE subject = ?').get(String(subject));
+    const storedMs = stored ? Date.parse(stored.locked_at) : NaN;
+    const lockedAt = Number.isFinite(storedMs) && storedMs < nowMs ? iso(storedMs) : nowIso;
+    const list = (await rows(db)).filter((r) => r.item === item);
+    const today = inForce(list, nowIso).get(item);
+    if (!today || today.kind !== 'margin_percent') return null;
+    const n = Number(pickRow(today, inForce(list, lockedAt).get(item)).value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 async function add(db, body, actor, nowMs) {
@@ -114,4 +132,4 @@ async function add(db, body, actor, nowMs) {
 
 const RULE = 'The prices in force when you joined are the most you will ever pay. If a price goes down, you get the lower one. Every price is what it costs us plus the margin shown here.';
 
-module.exports = { history, current, lockOf, forSubject, add, present, RULE };
+module.exports = { history, current, lockOf, forSubject, marginFor, add, present, RULE };

@@ -14,6 +14,7 @@ const { enqueue } = require('../outbox');
 const { post, balance, requireFunds, money, iso, prefixedId } = require('../ledger');
 const { A, entry, fail, userSubject, positiveInt, text, isFrozen, MAX_RECEIPT_CENTS } = require('./common');
 const { valuesFromEnv, parseAmounts } = require('../config-store');
+const priceBook = require('./price-book');
 
 const CURRENCY = 'nano-usd';
 // D9: 1 cent = 10,000,000 nano-USD. The checkout top-up is priced in whole cents at the edge.
@@ -410,8 +411,26 @@ function computeCharge(usage, retail) {
     return charge;
 }
 
+// A rented GPU (OpenVibe.AI's own endpoints hold and settle at rate gpu-second@1) is what it cost plus the person's
+// ai.gpu margin in the price book (the owner, 12-08: cost +5 %, locked prices). The caller works the charge out; Billing
+// checks it against the cost it is told and the person's own margin, so no setting elsewhere can charge more.
+const GPU_RATE = /^gpu-second@/;
+const GPU_ITEM = 'ai.gpu';
+
+/** The most a GPU settle may charge ({ item, percent, max }), or null: not a GPU rent, no stated cost, or no margin row. */
+async function gpuCeiling(db, hold, retail, supplyCost, nowMs) {
+    if (!GPU_RATE.test(String(hold.rate_version || '')) && !GPU_RATE.test(String(retail.version || ''))) return null;
+    if (supplyCost <= 0n) return null;
+    const percent = await priceBook.marginFor(db, hold.subject, GPU_ITEM, nowMs);
+    if (percent == null) return null;
+    const p = BigInt(Math.trunc(percent));
+    // Rounded up to the nano, as the caller rounds it (OpenVibe.AI server/gpu/money.js withMarkup).
+    return { item: GPU_ITEM, percent: Number(p), max: (supplyCost * (100n + p) + 99n) / 100n };
+}
+
 /**
- * Settle a hold. Idempotent by idempotency_key. Charges the computed retail amount, releases the rest.
+ * Settle a hold. Idempotent by idempotency_key. Charges the computed retail amount, releases the rest. A GPU rent's
+ * charge is never more than its cost plus the person's ai.gpu margin (gpuCeiling above).
  * Returns { settlement, replay }.
  */
 async function settleHold(ctx, input) {
@@ -434,7 +453,7 @@ async function settleHold(ctx, input) {
         fail(422, 'billing.invalid_input', 'retail must have version, nano_usd_per_m and per_request_nano_usd');
     }
 
-    const charge = byok ? 0n : computeCharge(usage, retail);
+    const asked = byok ? 0n : computeCharge(usage, retail);
 
     return await money(db, async () => {
         const now = ctx.now();
@@ -455,6 +474,8 @@ async function settleHold(ctx, input) {
         if (raced) return replayOf(raced);
         if (TERMINAL_STATUSES.includes(hold.status)) fail(409, 'billing.hold_terminal', `hold ${holdId} is already ${hold.status}`);
 
+        const ceiling = asked > 0n ? await gpuCeiling(db, hold, retail, supplyCost, now) : null;
+        const charge = ceiling && asked > ceiling.max ? ceiling.max : asked;
         await db.prepare('SELECT 1 FROM accounts WHERE id = ? FOR UPDATE').get(hold.account_id);
         const held = BigInt(String(hold.held_nano_usd));
         // Usage beyond the hold (a stream longer than its estimate that was not extended) is taken from what the account
@@ -490,6 +511,7 @@ async function settleHold(ctx, input) {
                 credit: 'settle', hold_id: holdId, project_id: hold.project_id, credential_id: hold.credential_id,
                 usage, retail, byok, supply_cost_nano_usd: String(supplyCost), attempts, released_nano_usd: String(released),
                 charge_nano_usd: String(charge), shortfall_nano_usd: String(shortfall),
+                ...(ceiling ? { margin: { item: ceiling.item, percent: ceiling.percent, max_nano_usd: String(ceiling.max), asked_nano_usd: String(asked), capped: charge < asked } } : {}),
             },
         });
 
