@@ -17,17 +17,17 @@
 const { fail } = require('./common');
 
 const WORDS = Object.freeze({
-    title: 'Not for sale yet, on purpose',
-    message: 'We\u2019re building OpenVibe into everything we dreamed it could be, and we want to earn your money before we ever take it. '
-        + 'So for now we accept no payments at all: no cards, no PayPal, no crypto. Come in, make things, and tell us what you\u2019d love to see next. '
-        + 'The shop opens the day we\u2019re proud of every corner of it.',
-    note: 'Vibes you already have work as always.',
+    title: 'We\u2019re not taking your money yet',
+    message: 'OpenVibe is a passion project, built in the open, and we want to do right by the people who use it. '
+        + 'It isn\u2019t where we want it to be yet, so charging you for it wouldn\u2019t feel right. '
+        + 'Until we get it right, payments are off: no cards, no PayPal, no crypto. '
+        + 'Come use it, read the code, and tell us what\u2019s broken. That helps more than money right now.',
+    note: 'Vibes you already have still work.',
 });
 // Said only when Billing knows no provider was asked to take money for this request.
-const REFUSAL = 'We\u2019re not taking payments yet, on purpose: we want OpenVibe to be everything we dreamed it could be before we take your money. '
-    + 'Nothing was charged, and Vibes you already have work as always.';
+const REFUSAL = 'We\u2019re not taking payments yet. We want to get OpenVibe right first. Nothing was charged, and Vibes you already have still work.';
 // Said for a checkout opened before payments closed, whose outcome the provider has not confirmed: never "nothing was charged".
-const UNCONFIRMED = 'We\u2019re not taking new payments right now, on purpose. This checkout was opened before we closed: if you finished paying, '
+const UNCONFIRMED = 'We\u2019re not taking payments right now. This checkout was opened before we turned them off: if you finished paying, '
     + 'it is credited as soon as the provider confirms it. Do not start another payment.';
 
 const paymentsOpen = (ctx) => !!(ctx && ctx.config && ctx.config.payments && ctx.config.payments.open === true);
