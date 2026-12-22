@@ -213,6 +213,73 @@ const key = (what) => `${what}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(await settlements(holdId), 0);
     });
 
+    // Through the mounted route, the way OpenVibe.AI calls it: an unmeasured cost or an unknown margin is a 503 its queue
+    // retries with the same key (never the 409/422 it files as decided, never a charge of zero), the hold outlives the
+    // sweep while it waits, and a measured zero is still a maximum of zero.
+    await check('mounted-unknown-zero-and-same-key-recovery', async () => {
+        const user = t.user(830);
+        const holdId = await holdFor(user);
+        const body = settleBody(1_150_000);
+        const { supply_cost_nano_usd: _cost, ...unmeasured } = body;
+        const noCost = await settle(holdId, unmeasured);
+        assert.strictEqual(noCost.status, 503, noCost.text);
+        assert.strictEqual(noCost.json.code, 'billing.gpu_cost_unknown');
+        const nullCost = await settle(holdId, { ...body, supply_cost_nano_usd: null });
+        assert.strictEqual(nullCost.status, 503, nullCost.text);
+        assert.strictEqual(nullCost.json.code, 'billing.gpu_cost_unknown');
+        const nothingAsked = await settle(holdId, { ...settleBody(0, { idem: body.idempotency_key }), supply_cost_nano_usd: undefined });
+        assert.strictEqual(nothingAsked.status, 503, 'an unmeasured cost is never recorded as zero, even with nothing asked');
+        // The rest of the body is still the contract's: a malformed one is a 422 whether or not the cost is stated.
+        const malformed = await settle(holdId, { ...unmeasured, usage: { input_tokens: -1, cached_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0 } });
+        assert.strictEqual(malformed.status, 422, malformed.text);
+        // Past the ordinary lease the sweep runs; the deferred hold is still open, its money still reserved.
+        t.clock.offset += 10 * 60_000;
+        await credits.sweepExpired(t.ctx);
+        let open = await holdRow(holdId);
+        assert.deepStrictEqual([open.status, String(open.held_nano_usd)], ['active', '2000000']);
+        assert.strictEqual(await settlements(holdId), 0);
+        assert.strictEqual(await floatOf(user), '3000000', 'nothing was charged while the cost was unknown');
+
+        // The cost is measured now, but the book has no ai.gpu margin: unknown again, retryable, the hold kept.
+        const other = await call('POST', '/api/v1/admin/prices', { item: 'ai.gpu', kind: 'unit_price_nano', unit: 'hour', value: 900000, note: 'the test: no margin' });
+        assert.strictEqual(other.status, 201, other.text);
+        const noMargin = await settle(holdId, body);
+        assert.strictEqual(noMargin.status, 503, noMargin.text);
+        assert.strictEqual(noMargin.json.code, 'billing.gpu_margin_unknown');
+        t.clock.offset += 10 * 60_000;
+        await credits.sweepExpired(t.ctx);
+        open = await holdRow(holdId);
+        assert.deepStrictEqual([open.status, String(open.held_nano_usd)], ['active', '2000000']);
+        // A rent that is not a GPU still needs its cost stated, as the contract says.
+        const nonGpu = await holdFor(t.user(831), { version: 'rc-v1' });
+        const { supply_cost_nano_usd: _c2, ...nonGpuBody } = settleBody(1_150_000, { version: 'rc-v1' });
+        const refusedNonGpu = await settle(nonGpu, nonGpuBody);
+        assert.strictEqual(refusedNonGpu.status, 422, refusedNonGpu.text);
+
+        // The margin is known again: the same key settles once, at cost +5 %, and replays that receipt.
+        t.clock.offset += 60_000;
+        const back = await call('POST', '/api/v1/admin/prices', { item: 'ai.gpu', kind: 'margin_percent', value: 5, note: 'the test: the margin again' });
+        assert.strictEqual(back.status, 201, back.text);
+        const settled = await settle(holdId, body);
+        assert.strictEqual(settled.status, 201, settled.text);
+        assert.strictEqual(settled.json.charge_nano_usd, '1050000');
+        assert.strictEqual(settled.json.supply_cost_nano_usd, '1000000');
+        assert.strictEqual(settled.json.shortfall_nano_usd, '0');
+        const replay = await settle(holdId, body);
+        assert.strictEqual(replay.status, 200, replay.text);
+        assert.strictEqual(replay.json.settlement_id, settled.json.settlement_id);
+        assert.strictEqual(replay.json.charge_nano_usd, '1050000');
+        assert.strictEqual(await settlements(holdId), 1);
+        assert.strictEqual(await floatOf(user), '3950000');
+
+        // A measured cost of zero, stated, is a maximum of zero: settled, not deferred.
+        const zeroHold = await holdFor(t.user(832));
+        const zero = await settle(zeroHold, settleBody(1_150_000, { supply: 0n }));
+        assert.strictEqual(zero.status, 201, zero.text);
+        assert.strictEqual(zero.json.charge_nano_usd, '0');
+        assert.strictEqual(zero.json.released_nano_usd, '2000000');
+    });
+
     await t.assertReconciled('after GPU settles');
     await t.close();
 
@@ -225,6 +292,10 @@ const key = (what) => `${what}:${crypto.randomBytes(8).toString('hex')}`;
         assert.strictEqual(r.margin, null);
         const zero = await rent(t.user(821), 1_150_000, { supply: 0n });
         assert.strictEqual(zero.charge, '1150000');
+        // Off, a settle body without its cost is the contract's 422, as before, GPU or not.
+        const { supply_cost_nano_usd: _cost, ...unmeasured } = settleBody(1_150_000);
+        const refused = await settle(await holdFor(t.user(822)), unmeasured);
+        assert.strictEqual(refused.status, 422, refused.text);
         assert.strictEqual(await locks(), before);
     });
     await t.assertReconciled('with the cap off');
