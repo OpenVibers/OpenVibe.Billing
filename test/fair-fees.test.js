@@ -117,7 +117,7 @@ const FAIR_FEES = { BILLING_NEXT_PRICE_TIERS: '[{"min":0,"usd_per_bit":0.01}]', 
             assert.strictEqual((await rates.json()).vibes_scale, 2, 'and with the public rates');
         });
         await check('a subscription: the creator keeps 95 %', async () => {
-            assert.strictEqual(t.ctx.rates.subShareBits(499), 474);
+            assert.strictEqual(t.ctx.rates.subShareBits(500), 475);
         });
     } finally { await t.close(); }
     done();

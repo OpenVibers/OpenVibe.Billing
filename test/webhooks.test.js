@@ -66,24 +66,24 @@ const { boot, check, done } = require('./helpers/app');
 
     await check('pcsub via the site account: the streamer share is credited, the fee is platform revenue', async () => {
         const i = await intent({ kind: 'subscription', subject: buyer, streamer, route: 'site' });
-        assert.deepStrictEqual([i.amount_cents, i.fee_cents, i.route], [549, 50, 'site']);
-        const r = await t.powerchat(donation({ amountUsdCents: 549, appExternalRef: i.checkout_ref }));
+        assert.deepStrictEqual([i.amount_cents, i.fee_cents, i.route], [550, 50, 'site']);
+        const r = await t.powerchat(donation({ amountUsdCents: 550, appExternalRef: i.checkout_ref }));
         assert.strictEqual(r.json.result.effect, 'settled', JSON.stringify(r.json));
-        assert.strictEqual((await t.balances(streamer.id)).payable, 349);
+        assert.strictEqual((await t.balances(streamer.id)).payable, 350);
         const e = await t.call('GET', `/api/v1/entitlements/${buyer.id}?streamer=${streamer.id}`, { cap: ['billing.entitlement.check'] });
         assert.strictEqual(e.json.active, true);
         const tx = await t.db.prepare('SELECT metadata FROM transactions WHERE id = ?').get(r.json.result.txn_id);
         const m = JSON.parse(tx.metadata);
-        assert.deepStrictEqual([m.paid_cents, m.fee_cents, m.share_bits], [549, 50, 349]);
+        assert.deepStrictEqual([m.paid_cents, m.fee_cents, m.share_bits], [550, 50, 350]);
         await t.assertReconciled('after site sub');
     });
 
     await check('pcsub direct is EXTERNAL: the entitlement is granted, no money is booked', async () => {
         const other = t.user(24);
         const i = await intent({ kind: 'subscription', subject: other, streamer, route: 'direct', receiving_account: 'StreamerPC' });
-        assert.strictEqual(i.amount_cents, 499);
+        assert.strictEqual(i.amount_cents, 500);
         const before = (await t.balances(streamer.id)).payable;
-        const r = await t.powerchat(donation({ amountUsdCents: 499, appExternalRef: i.checkout_ref }, 'streamerpc'));
+        const r = await t.powerchat(donation({ amountUsdCents: 500, appExternalRef: i.checkout_ref }, 'streamerpc'));
         assert.strictEqual(r.json.result.effect, 'settled');
         const txn = await t.call('GET', `/api/v1/transactions/${r.json.result.txn_id}`);
         assert.deepStrictEqual(txn.json.transaction.entries, []);

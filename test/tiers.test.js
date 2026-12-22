@@ -22,7 +22,7 @@ const { boot, fund, check, done } = require('./helpers/app');
         const r = await list(['billing.intent.create']);
         assert.strictEqual(r.status, 200, r.text);
         assert.deepStrictEqual(r.json.tiers, []);
-        assert.deepStrictEqual([r.json.default_price_cents, r.json.min_price_cents, r.json.max_price_cents, r.json.max_tiers], [499, 100, 50000, 10]);
+        assert.deepStrictEqual([r.json.default_price_cents, r.json.min_price_cents, r.json.max_price_cents, r.json.max_tiers], [500, 100, 50000, 10]);
         const rates = await t.call('GET', '/api/v1/rates', { token: null });
         assert.deepStrictEqual(rates.json.subscription.tiers, { min_price_cents: 100, max_price_cents: 50000, max_tiers: 10 });
     });
