@@ -34,8 +34,33 @@ function body(schemaId) {
     return (req, res, next) => {
         const v = validate(schemaId, req.body == null ? {} : req.body);
         if (v.valid) return next();
-        const detail = v.errors.slice(0, 5).map((e) => `${e.path || '/'} ${e.message}`).join('; ');
-        return http.sendProblem(res, 422, 'billing.invalid_request', { detail: `not a ${schemaId}: ${detail}`, ctx: req.ov });
+        return refuse(req, res, schemaId, v);
+    };
+}
+
+function refuse(req, res, schemaId, v) {
+    const detail = v.errors.slice(0, 5).map((e) => `${e.path || '/'} ${e.message}`).join('; ');
+    return http.sendProblem(res, 422, 'billing.invalid_request', { detail: `not a ${schemaId}: ${detail}`, ctx: req.ov });
+}
+
+/**
+ * The settle body. A GPU rent whose supply cost was not measured leaves supply_cost_nano_usd out (or null): that is an
+ * unknown, not a zero, and not a malformed body. Everything else in it must still be the contract's; it reaches
+ * settleHold marked unstated, which answers a GPU rent under the cap 503 (retry the same key, the hold kept open) and
+ * any other settle the contract's 422, as before.
+ */
+function settleBody() {
+    const schemaId = 'billing.credit-hold-settle-request@1';
+    const strict = body(schemaId);
+    return (req, res, next) => {
+        const b = req.body;
+        if (!b || typeof b !== 'object' || Array.isArray(b) || b.supply_cost_nano_usd != null) return strict(req, res, next);
+        const v = validate(schemaId, { ...b, supply_cost_nano_usd: '0' });
+        if (!v.valid) return refuse(req, res, schemaId, v);
+        const { supply_cost_nano_usd: _unstated, ...rest } = b;
+        req.body = rest;
+        req.supplyCostUnstated = true;
+        return next();
     };
 }
 
@@ -67,8 +92,8 @@ function internalRouter({ ctx, auth }) {
         res.json(out.hold);
     }));
 
-    r.post('/holds/:id/settle', auth.needs(CAP.settle), body('billing.credit-hold-settle-request@1'), notFrozen, wrap(async (req, res) => {
-        const out = await inference.settleHold(ctx, { hold_id: req.params.id, ...req.body, actor: actorOf(req) });
+    r.post('/holds/:id/settle', auth.needs(CAP.settle), settleBody(), notFrozen, wrap(async (req, res) => {
+        const out = await inference.settleHold(ctx, { hold_id: req.params.id, ...req.body, supply_cost_unstated: req.supplyCostUnstated === true, actor: actorOf(req) });
         res.status(out.replay ? 200 : 201).json(out.settlement);
     }));
 
