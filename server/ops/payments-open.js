@@ -18,9 +18,8 @@ const { fail } = require('./common');
 
 const WORDS = Object.freeze({
     title: 'We\u2019re not taking your money yet',
-    message: 'OpenVibe is a passion project, built in the open, and we want to do right by the people who use it. '
-        + 'It isn\u2019t where we want it to be yet, so charging you for it wouldn\u2019t feel right. '
-        + 'Until we get it right, payments are off: no cards, no PayPal, no crypto. '
+    message: 'OpenVibe is a passion project, built in the open. It isn\u2019t where we want it to be yet, so charging you for it wouldn\u2019t feel right. '
+        + 'Until we get it there, payments are off: no cards, no PayPal, no crypto. '
         + 'Come use it, read the code, and tell us what\u2019s broken. That helps more than money right now.',
     note: 'Vibes you already have still work.',
 });
