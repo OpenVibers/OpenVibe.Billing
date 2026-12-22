@@ -127,6 +127,7 @@ async function createApp(opts = {}) {
         checks: [
             { name: 'db', required: true, check: async () => (await db.prepare('SELECT 1 AS ok FROM settings WHERE id = 1').get()).ok === 1 || 'settings row missing' },
             { name: 'network_jwks', required: true, check: () => keys.loaded() || 'Network public key not loaded' },
+            { name: 'payments', required: false, check: async () => (require('./ops/payments-open').paymentsOpen(ctx) ? true : { skipped: 'payments are closed by the owner' }) },
             { name: 'money_writes', required: false, check: async () => (await isFrozen(db) ? 'frozen' : true) },
             { name: 'events_outbox', required: false, check: async () => await outbox.status() },
             { name: 'valkey', required: false, check: async () => (valkey ? await valkey.ready() : { skipped: 'VALKEY_URL not set: per-person limits count in this process only' }) },
@@ -170,6 +171,7 @@ async function createApp(opts = {}) {
             await require('./ops/wallet-checkout').completeReturn(ctx, adapters, req.query.token);
             return res.redirect(303, 'https://openvibe.network/wallet');
         } catch (e) {
+            if (e.code === 'billing.payments_closed') return res.status(409).type('text').send(e.detail || e.message);
             return res.status(e.status || 502).type('text').send('Your payment is not confirmed yet. Reload this page to check the same payment. Do not start another payment.');
         }
     });

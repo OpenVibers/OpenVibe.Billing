@@ -34,7 +34,7 @@ const DAY = 86_400_000;
     const periodCheck = async () => (await reconcile(t.ctx, { store: false })).checks.find((c) => c.id === 'subscriptions.period_charged');
 
     // fan: two periods (first + an early renewal), and a promo allowance that must never move.
-    await fund(t, fan, 998);
+    await fund(t, fan, 1000);
     const first = await subscribe(fan);
     const renewal = await subscribe(fan);
     const subId = first.subscription.id;
@@ -64,11 +64,11 @@ const DAY = 86_400_000;
         assert.strictEqual(r.status, 201, r.text);
         refundTxn = r.json.transaction;
         assert.deepStrictEqual([refundTxn.type, refundTxn.reverses_txn, refundTxn.metadata.review], ['refund', renewal.transaction.id, undefined]);
-        assert.deepStrictEqual([refundTxn.metadata.bits_refunded, refundTxn.metadata.share_clawed_back_bits, refundTxn.metadata.unrecovered_share_bits], [499, 349, 0]);
+        assert.deepStrictEqual([refundTxn.metadata.bits_refunded, refundTxn.metadata.share_clawed_back_bits, refundTxn.metadata.unrecovered_share_bits], [500, 350, 0]);
         const after = await t.balances(fan.id);
-        assert.strictEqual(after.credit, before.fan.credit + 499);
+        assert.strictEqual(after.credit, before.fan.credit + 500);
         assert.strictEqual(after.promo_bits, before.fan.promo_bits, 'the promo allowance is untouched');
-        assert.strictEqual((await t.balances(streamer.id)).payable, before.payable - 349);
+        assert.strictEqual((await t.balances(streamer.id)).payable, before.payable - 350);
         assert.strictEqual(await revenueBits(), before.revenue - 150);
         assert.ok(!refundTxn.entries.some((e) => e.account.kind.startsWith('promo')), 'no promo account in the refund');
         assert.strictEqual(r.json.subscription.current_period_end, PE1);
@@ -97,7 +97,7 @@ const DAY = 86_400_000;
     });
 
     await check('a share the creator already moved on is booked to chargeback_loss, flagged, and the last period ends it', async () => {
-        await fund(t, saver, 499);
+        await fund(t, saver, 500);
         const s = await subscribe(saver);
         const payable = (await t.balances(streamer.id)).payable;
         const rc = await t.call('POST', '/api/v1/recycle', { body: { subject: streamer, amount: payable - 100 } });
@@ -105,11 +105,11 @@ const DAY = 86_400_000;
         const r = await refund(s.subscription.id, { transaction_id: s.transaction.id, reason: 'fraud review' });
         assert.strictEqual(r.status, 201, r.text);
         const m = r.json.transaction.metadata;
-        assert.deepStrictEqual([m.share_clawed_back_bits, m.unrecovered_share_bits, m.loss_cents, m.review], [100, 249, 249, 'required']);
+        assert.deepStrictEqual([m.share_clawed_back_bits, m.unrecovered_share_bits, m.loss_cents, m.review], [100, 250, 250, 'required']);
         assert.strictEqual((await t.balances(streamer.id)).payable, 0);
-        assert.strictEqual((await t.balances(saver.id)).credit, 499);
+        assert.strictEqual((await t.balances(saver.id)).credit, 500);
         const loss = r.json.transaction.entries.find((e) => e.account.kind === 'chargeback_loss');
-        assert.strictEqual(loss.amount, -249);
+        assert.strictEqual(loss.amount, -250);
         assert.strictEqual(r.json.subscription.status, 'expired');
         assert.strictEqual(r.json.subscription.auto_renew, false);
         assert.strictEqual((await ent(saver)).active, false);
@@ -118,7 +118,7 @@ const DAY = 86_400_000;
     });
 
     await check('a period paid by a provider receipt is not refunded here; its processor reversal passes period_charged', async () => {
-        const p = await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: other, streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'rf1', amount_cents: 549, fee_cents: 50, route: 'site' } } });
+        const p = await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: other, streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'rf1', amount_cents: 550, fee_cents: 50, route: 'site' } } });
         assert.strictEqual(p.status, 201, p.text);
         const r = await refund(p.json.subscription.id, { transaction_id: p.json.transaction.id, reason: 'x' });
         assert.strictEqual(r.status, 422, r.text);
@@ -132,7 +132,7 @@ const DAY = 86_400_000;
     });
 
     await check('a renewal after a refund charges again: the refunded period end renews with a new charge', async () => {
-        await fund(t, fan, 499);
+        await fund(t, fan, 500);
         t.clock.offset += 32 * DAY;
         const sw = await t.call('POST', '/api/v1/admin/sweep', { key: null });
         assert.strictEqual(sw.status, 200, sw.text);

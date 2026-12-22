@@ -132,7 +132,7 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
         }
     }
 
-    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name }) {
+    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name, admit }) {
         const p = new URLSearchParams();
         p.set('success_url', successUrl);
         p.set('cancel_url', cancelUrl);
@@ -149,6 +149,7 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
         } else {
             p.set('mode', 'payment');
         }
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const session = await api('POST', '/checkout/sessions', p);
         return { url: session.url, providerRef: session.id };
     }
@@ -158,9 +159,41 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return await api('POST', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`, p);
     }
 
+    /**
+     * Payments closed (ops/payments-drain.js): withdraw a checkout session nobody finished, so it can no longer be paid.
+     * A session already paid is left alone and answered 'complete': its checkout.session.completed settles it.
+     */
+    async function closeCheckout(ctx, intent) {
+        const id = encodeURIComponent(intent.provider_ref);
+        try {
+            await api('POST', `/checkout/sessions/${id}/expire`);
+            return { action: 'expired' };
+        } catch (e) {
+            // Only an open session can be expired: read what it is instead (read only).
+            const s = await api('GET', `/checkout/sessions/${id}`);
+            if (s.status === 'expired') return { action: 'expired' };
+            if (s.status === 'complete') return { action: 'complete' };
+            throw e;
+        }
+    }
+
+    /**
+     * Payments closed: Stripe renews a subscription on its own, so its collection is paused at Stripe (pause_collection
+     * behavior=void: the period's invoice is voided, nobody is charged, and the subscription is kept). Payments opened
+     * again: resumeRenewals() lifts the pause.
+     */
+    async function pauseRenewals(stripeSubscriptionId) {
+        const p = new URLSearchParams({ 'pause_collection[behavior]': 'void' });
+        return await api('POST', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`, p);
+    }
+    async function resumeRenewals(stripeSubscriptionId) {
+        const p = new URLSearchParams({ pause_collection: '' });
+        return await api('POST', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`, p);
+    }
+
     // The hosted checkout page the wallet may follow to (the session's url), never the API host.
     const checkoutHosts = ['checkout.stripe.com'];
-    return { name: 'stripe', get enabled() { return isEnabled(); }, verify, parse, interpret, createCheckout, cancelAtPeriodEnd, checkoutHosts };
+    return { name: 'stripe', get enabled() { return isEnabled(); }, verify, parse, interpret, createCheckout, cancelAtPeriodEnd, closeCheckout, pauseRenewals, resumeRenewals, checkoutHosts };
 }
 
 module.exports = { createStripe };

@@ -54,6 +54,7 @@ function assertStartable(ctx, subject) {
  */
 async function startTopup(ctx, adapters, input) {
     const { config } = ctx;
+    require('./payments-open').assertPaymentsOpen(ctx);
     const t = assertStartable(ctx, input && input.subject);
     // The freeze stops money writes; opening a checkout that would take money is one, as on /api/v1/intents.
     if (await isFrozen(ctx.db)) fail(503, 'billing.frozen', 'the economy is frozen: top-ups are refused');
@@ -74,14 +75,15 @@ async function startTopup(ctx, adapters, input) {
     let checkoutUrl = null;
     if (adapter.createCheckout) {
         try {
-            const out = await adapter.createCheckout(ctx, intent, {
+            // The one door to a provider's checkout (ops/payments-open.js): it reads the pause again as the provider is contacted.
+            const out = await require('./payments-open').openHostedCheckout(ctx, adapter, intent, {
                 name: 'OpenVibe Balance',
                 successUrl: `${config.baseUrl}/checkout/success`, cancelUrl: `${config.baseUrl}/checkout/cancel`,
                 ipnUrl: `${config.baseUrl}/webhooks/${adapter.name}`,
             });
-            if (out.providerRef) await intents.setProviderRef(ctx, intent.id, out.providerRef);
             checkoutUrl = out.url || null;
         } catch (e) {
+            if (e.code === 'billing.payments_closed') throw e;
             await intents.setStatus(ctx, intent.id, 'failed');
             fail(502, 'billing.provider_error', `${adapter.name}: ${e.message}`);
         }

@@ -67,8 +67,8 @@ const U = 'usr_01JAAAAAAAAAAAAAAAAAAAAAAA';
         assert.strictEqual(r.bitsForPriceCents(1300), 1000);
         assert.strictEqual(r.bitsForPriceCents(149), 99);
         for (const c of [50, 150, 700, 1299, 1300, 3100, 27500, 99999]) assert.ok(r.priceCents(r.bitsForPriceCents(c)) <= c, `price of bits for ${c}`);
-        assert.strictEqual(r.subShareBits(499), 349);       // Live: bucksForUsd(4.99 * 0.70)
-        assert.strictEqual(r.siteFeeCents(499), 50);        // Live: round(499 * 10 / 100)
+        assert.strictEqual(r.subShareBits(500), 350);       // Live: bucksForUsd(5 * 0.70)
+        assert.strictEqual(r.siteFeeCents(500), 50);        // Live: round(500 * 10 / 100)
     });
 
     await check('reconciliation passes on a consistent journal and catches a corrupted cache', async () => {

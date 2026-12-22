@@ -10,7 +10,8 @@
  * /api/v1/admin/reconciliations, the console, /metrics); the outbox relay publishes to
  * OpenVibe.Events when EVENTS_URL is set. Usage rating (ops/rating.js) runs only when
  * BILLING_RATING_INTERVAL_MS is set (default 0 = off). While the economy is frozen only the relay and the
- * reconciliation (it only reads the books) run.
+ * reconciliation (it only reads the books) run, and, with payments closed, the drain that withdraws open checkouts and
+ * pauses Stripe's renewals (ops/payments-drain.js; it moves no money).
  */
 const { startSubscriptions } = require('openvibe-sdk/account-data');
 const { loadConfig } = require('./config');
@@ -47,6 +48,19 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
             const rp = await require('./ops/restream-places').sweep(ctx);
             if (rp.renewed.length || rp.expired.length) console.log(`[Billing] restream places sweep: ${rp.renewed.length} renewed, ${rp.expired.length} ended`);
         });
+        // Payments closed reaches the providers (ops/payments-drain.js): open checkouts withdrawn and Stripe's renewals
+        // paused, on the sweep's beat and once shortly after boot. It writes no money, so the freeze does not stop the
+        // drain; lifting the pauses (payments open again) waits for the freeze to end.
+        const pauseNow = async () => {
+            const drain = require('./ops/payments-drain');
+            if (require('./ops/payments-open').paymentsOpen(ctx) && await isFrozen(ctx.db)) return;
+            const out = await drain.reconcile(ctx, adapters);
+            const n = out.open ? out.resumed + out.canceled + out.failed : Object.values(out.checkouts).concat(Object.values(out.subscriptions)).reduce((a, b) => a + b, 0) + out.skipped;
+            if (n) console.log(`[Billing] payments ${out.open ? 'opened' : 'closed'}: ${JSON.stringify(out)}`);
+        };
+        every(config.jobs.sweepIntervalMs, pauseNow);
+        const firstPause = setTimeout(() => { pauseNow().catch((e) => console.warn('[Billing] job:', e.message)); }, 60_000);
+        firstPause.unref(); timers.push(firstPause);
         if (config.jobs.reconcileIntervalMs > 0) {
             const reconcileNow = async () => await runScheduled(ctx, { keepDays: config.jobs.reconcileKeepDays });
             every(config.jobs.reconcileIntervalMs, reconcileNow);
