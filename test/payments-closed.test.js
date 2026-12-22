@@ -27,15 +27,20 @@ const { boot } = require('./helpers/app');
         await assert.rejects(require('../server/ops/balance').buyVibes(app.ctx, { subject: me.id, vibes: 1000, idempotencyKey: 'closed-key-000002' }), closed);
         assert.deepStrictEqual([await count('payment_intents'), await count('wallet_checkouts')], [0, 0], 'no payment was started, and the key stays free for the day payments open');
 
-        // An order approved at PayPal before: not captured, so PayPal takes nothing (its address here answers nobody).
+        // An order approved at PayPal before: never captured while closed. PayPal cannot be asked here (its address answers
+        // nobody), so Billing cannot know whether an earlier return captured it: it says not confirmed, never "nothing was
+        // charged" (test/payments-paused.test.js has the answers PayPal can give).
         app.config.payments.open = true;
         const before = await intents.create(app.ctx, { provider: 'paypal', kind: 'purchase', subject: me, bits: 1000 });
         await intents.setProviderRef(app.ctx, before.id, 'ORDER123456');
         const card = await intents.create(app.ctx, { provider: 'stripe', kind: 'purchase', subject: me, bits: 1000 });
         app.config.payments.open = false;
-        assert.strictEqual((await app.call('POST', `/api/v1/intents/${before.id}/capture`, { body: {} })).json.code, 'billing.payments_closed');
+        const capture = await app.call('POST', `/api/v1/intents/${before.id}/capture`, { body: {} });
+        assert.deepStrictEqual([capture.status, capture.json.code], [502, 'billing.provider_error'], capture.text);
         const back = await fetch(`${app.base}/checkout/success?token=ORDER123456`, { redirect: 'manual' });
-        assert.deepStrictEqual([back.status, await back.text()], [409, REFUSAL]);
+        const said = await back.text();
+        assert.ok(back.status === 502 && !said.includes('Nothing was charged') && /not confirmed/.test(said), said);
+        assert.strictEqual((await intents.find(app.db, before.id)).status, 'created', 'nothing captured, nothing booked');
 
         // A payment a provider did take is booked: nobody pays for nothing. And what people have, they can send.
         await require('../server/ops/purchases').settle(app.ctx, { provider: 'stripe', receiptRef: 'stripe:pi_1', intentId: card.id, paidCents: card.amount_cents, idempotencyKey: 'stripe:evt_1', actor: { principal: 'provider:stripe' } });

@@ -75,14 +75,15 @@ async function startTopup(ctx, adapters, input) {
     let checkoutUrl = null;
     if (adapter.createCheckout) {
         try {
-            const out = await adapter.createCheckout(ctx, intent, {
+            // The one door to a provider's checkout (ops/payments-open.js): it reads the pause again as the provider is contacted.
+            const out = await require('./payments-open').openHostedCheckout(ctx, adapter, intent, {
                 name: 'OpenVibe Balance',
                 successUrl: `${config.baseUrl}/checkout/success`, cancelUrl: `${config.baseUrl}/checkout/cancel`,
                 ipnUrl: `${config.baseUrl}/webhooks/${adapter.name}`,
             });
-            if (out.providerRef) await intents.setProviderRef(ctx, intent.id, out.providerRef);
             checkoutUrl = out.url || null;
         } catch (e) {
+            if (e.code === 'billing.payments_closed') throw e;
             await intents.setStatus(ctx, intent.id, 'failed');
             fail(502, 'billing.provider_error', `${adapter.name}: ${e.message}`);
         }

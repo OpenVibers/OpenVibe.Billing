@@ -108,9 +108,29 @@ function createPaypal(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return await settlePlan(ctx, { ...cap, custom_id: cap.custom_id || intent.id }, `paypal-capture:${cap.id}`, { principal: 'provider:paypal', capture: cap.id });
     }
 
+    /**
+     * Payments closed (ops/payments-open.js captureOrder): what PayPal says of the order, read only; nothing is captured.
+     * captured: an earlier capture went through (plan books it when PayPal confirms the capture COMPLETED; without
+     * a plan the capture is not confirmed yet). Not captured: PayPal took nothing.
+     */
+    async function lookup(ctx, intent) {
+        const j = await json(`${cfg.apiBase}/v2/checkout/orders/${encodeURIComponent(intent.provider_ref)}`, {
+            method: 'GET', headers: { Authorization: `Bearer ${await token()}` },
+        });
+        const cap = j.purchase_units && j.purchase_units[0] && j.purchase_units[0].payments && j.purchase_units[0].payments.captures && j.purchase_units[0].payments.captures[0];
+        if (!cap) return { captured: false, status: j.status || null };
+        if (j.status !== 'COMPLETED' || cap.status !== 'COMPLETED') return { captured: true, plan: null, status: cap.status || j.status || null };
+        return { captured: true, status: 'COMPLETED', plan: await settlePlan(ctx, { ...cap, custom_id: cap.custom_id || intent.id }, `paypal-capture:${cap.id}`, { principal: 'provider:paypal', capture: cap.id }) };
+    }
+
+    /** Payments closed (ops/payments-drain.js): an order is only ever taken by Billing's capture, which is held while closed. */
+    async function closeCheckout() {
+        return { action: 'held', detail: 'PayPal orders are captured only by Billing, and never while payments are closed' };
+    }
+
     // The approval page the wallet may follow to, matching the environment the API base names.
     const checkoutHosts = /sandbox/i.test(String(cfg.apiBase || '')) ? ['www.sandbox.paypal.com'] : ['www.paypal.com'];
-    return { name: 'paypal', enabled, verify, parse, interpret, createCheckout, capture, checkoutHosts };
+    return { name: 'paypal', enabled, verify, parse, interpret, createCheckout, capture, lookup, closeCheckout, checkoutHosts };
 }
 
 module.exports = { createPaypal };

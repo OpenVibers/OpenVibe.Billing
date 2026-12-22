@@ -178,9 +178,16 @@ async function availableOf(db, accountId) {
  */
 async function buyVibes(ctx, { subject: rawSubject, vibes: rawVibes, idempotencyKey: rawKey }) {
     const { db, config, rates } = ctx;
+    // The pause first, as on every selling route: the person reads why (details.payments), not that a switch is off. A
+    // retry of a purchase already made is answered as made (its Balance was spent): never "nothing was charged".
+    const gate = require('./payments-open');
+    if (!gate.paymentsOpen(ctx)) {
+        const made = await madeBefore(db, rawSubject, rawVibes, rawKey);
+        if (!made) gate.assertPaymentsOpen(ctx);
+        return await vibesResult(ctx, made, made.subject, made.vibes_text, BigInt(made.price_text), BigInt(made.bits_per_usd), true);
+    }
     assertEnabled(config, rawSubject);
     if (!config.vibes || !config.vibes.fromBalance) fail(404, 'billing.vibes_from_balance_disabled', 'Get Vibes with Balance is not open');
-    require('./payments-open').assertPaymentsOpen(ctx);
     await assertNotFrozen(db);
     const subject = userSubject(rawSubject, 'subject');
     const vibes = positiveInt(rawVibes, 'vibes', rates.maxBits);
@@ -228,6 +235,14 @@ async function buyVibes(ctx, { subject: rawSubject, vibes: rawVibes, idempotency
     });
 }
 
+/** The Vibes-from-Balance purchase this exact request already made (same person, Vibes and key), or null. */
+async function madeBefore(db, rawSubject, rawVibes, rawKey) {
+    let subject; let key;
+    try { subject = userSubject(rawSubject, 'subject'); key = idempotencyKey(rawKey); } catch { return null; }
+    const row = await db.prepare('SELECT *, vibes::text AS vibes_text, price_nano_usd::text AS price_text FROM vibes_from_balance WHERE idempotency_key = ?').get(key);
+    return row && row.subject === subject && String(row.vibes_text) === String(rawVibes) ? row : null;
+}
+
 async function vibesResult(ctx, row, subject, vibes, price, bitsPerUsd, replay) {
     return {
         purchase_id: row.id,
@@ -241,4 +256,4 @@ async function vibesResult(ctx, row, subject, vibes, price, bitsPerUsd, replay) 
     };
 }
 
-module.exports = { readBalance, presentBalance, transfer, buyVibes, assertProjectAdmin, idempotencyKey, availableOf };
+module.exports = { readBalance, presentBalance, transfer, buyVibes, madeBefore, assertProjectAdmin, idempotencyKey, availableOf };

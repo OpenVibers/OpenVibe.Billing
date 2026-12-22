@@ -69,9 +69,17 @@ function createNowpayments(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return { url: j.invoice_url, providerRef: String(j.id || j.invoice_id || '') || null };
     }
 
+    /**
+     * Payments closed (ops/payments-drain.js): NOWPayments has no call that withdraws an invoice; it lapses on its own.
+     * Said as it is, so the drain report shows it; a payment made to it before it lapses is settled by its IPN.
+     */
+    async function closeCheckout() {
+        return { action: 'not_supported', detail: 'NOWPayments cannot withdraw an invoice; a payment made to it is still credited' };
+    }
+
     // The hosted invoice page the wallet may follow to (invoice_url), never the API host.
     const checkoutHosts = ['nowpayments.io', 'www.nowpayments.io'];
-    return { name: 'nowpayments', enabled, verify, parse, interpret, createCheckout, checkoutHosts };
+    return { name: 'nowpayments', enabled, verify, parse, interpret, createCheckout, closeCheckout, checkoutHosts };
 }
 
 module.exports = { createNowpayments, sortObject };
