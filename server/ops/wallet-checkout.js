@@ -71,7 +71,7 @@ async function checkout(ctx, adapters, subject, kind, input) {
             result = { intent: intents.present(await intents.find(ctx.db, intent.id)), checkout_url: opened.url || null };
         }
     } catch (e) {
-        // Payments closed after the claim: refused before any provider was contacted, so the result is certain and the
+        // Payments closed after the claim: no link was handed out, so nothing can be paid, the result is certain and the
         // claim is released. The same key opens the checkout the day payments open, instead of "pending" forever.
         if (e.code === 'billing.payments_closed') {
             await ctx.db.prepare('DELETE FROM wallet_checkouts WHERE subject = ? AND idempotency_key = ? AND response IS NULL').run(subject, key);

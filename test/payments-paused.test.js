@@ -175,8 +175,61 @@ function fakeProviders() {
             open(true);
             const later = await wallet.checkout(t.ctx, adapters, buyer.id, 'vibes', input);
             assert.deepStrictEqual([later.checkout_url, created], ['https://checkout.stripe.com/c/pay/cs_bound', 1], 'the same key opens it once payments open');
+        });
 
+        await check('3b. the last look is the adapter\'s own, with nothing awaited between it and the request that takes the money', async () => {
+            // Closed while PayPal signs us in, the last thing awaited: no order is made and none is captured.
+            const { createPaypal } = require('../server/providers/paypal');
+            const { openHostedCheckout, captureOrder } = require('../server/ops/payments-open');
+            let closeAt = null;
+            const sent = [];
+            const paypal = createPaypal({ clientId: 'id', clientSecret: 's', webhookId: 'w', apiBase: 'http://paypal.fake' }, { fetchImpl: async (url, opts) => {
+                const at = String(url).replace('http://paypal.fake', '');
+                sent.push(`${(opts && opts.method) || 'GET'} ${at}`);
+                const res = await fake.fetchImpl(url, opts);
+                if (closeAt && closeAt.test(at)) open(false);
+                return res;
+            } });
+            const late = (n) => intents.create(t.ctx, { provider: 'paypal', kind: 'purchase', subject: buyer, bits: 1000 + n });
+            const closedError = (e) => e.code === 'billing.payments_closed' && e.detail === REFUSAL;
+            open(true);
+            const never = await late(1);
+            closeAt = /oauth2/;
+            await assert.rejects(openHostedCheckout(t.ctx, paypal, never, { name: 'x', successUrl: 's', cancelUrl: 'c' }), closedError);
+            assert.deepStrictEqual([sent, (await intents.find(t.db, never.id)).status], [['POST /v1/oauth2/token'], 'canceled'], 'signed in, and stopped there');
+            // Closed while PayPal answers: the order exists, but nobody is given its link; the drain knows it by its reference.
+            open(true);
+            const made = await late(2);
+            closeAt = /checkout\/orders$/;
+            await assert.rejects(openHostedCheckout(t.ctx, paypal, made, { name: 'x', successUrl: 's', cancelUrl: 'c' }), closedError);
+            assert.ok((await intents.find(t.db, made.id)).provider_ref, 'kept for the drain');
+            // An approved order, closed on the way to its capture: asked about, never captured.
+            open(true);
+            closeAt = null;
+            const mid = await late(3);
+            await openHostedCheckout(t.ctx, paypal, mid, { name: 'x', successUrl: 's', cancelUrl: 'c' });
+            closeAt = /oauth2/;
+            sent.length = 0;
+            await assert.rejects(captureOrder(t.ctx, paypal, await intents.find(t.db, mid.id)), closedError);
+            assert.ok(!sent.some((l) => /capture/.test(l)) && sent.some((l) => /^GET .*checkout\/orders\//.test(l)), JSON.stringify(sent));
+            // The other providers look at the same moment: with payments closed as they are asked, no request leaves.
+            const asked = [];
+            const record = async (url) => { asked.push(String(url)); return { ok: true, status: 200, json: async () => ({ locations: [{ id: 'L1', status: 'ACTIVE' }] }) }; };
+            const refuse = () => { throw Object.assign(new Error('closed'), { code: 'billing.payments_closed' }); };
+            const { createStripe } = require('../server/providers/stripe');
+            const { createSquare } = require('../server/providers/square');
+            const { createNowpayments } = require('../server/providers/nowpayments');
+            for (const adapter of [createStripe({ secretKey: 'sk_test_fake', webhookSecret: 'whsec_fake', apiBase: 'http://stripe.fake', toleranceSec: 300 }, { fetchImpl: record }),
+                createSquare({ access_token: 'sq', signature_key: 'sig', live: true, base: 'http://square.fake' }, { fetchImpl: record }),
+                createNowpayments({ ipnSecret: 'ipn', apiKey: 'k', apiBase: 'http://now.fake' }, { fetchImpl: record })]) {
+                await assert.rejects(adapter.createCheckout(t.ctx, mid, { name: 'x', successUrl: 's', cancelUrl: 'c', ipnUrl: 'i', admit: refuse }), (e) => e.code === 'billing.payments_closed', adapter.name);
+            }
+            assert.ok(!asked.some((u) => /checkout\/sessions|payment-links|\/invoice/.test(u)), JSON.stringify(asked));
+        });
+
+        await check('3c. retries of a checkout that was opened are safe, open or closed', async () => {
             // A service's retry of an intent it already opened answers what it answered, closed or not.
+            open(true);
             const body = { provider: 'stripe', kind: 'purchase', subject: buyer, bits: 1000 };
             const first = await t.call('POST', '/api/v1/intents', { body, key: 'service-retry-0001' });
             assert.strictEqual(first.status, 201, first.text);

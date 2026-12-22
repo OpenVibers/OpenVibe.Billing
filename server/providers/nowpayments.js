@@ -55,7 +55,8 @@ function createNowpayments(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return { effect: 'subscription', args: { subscriber: intent.subject, streamer: intent.streamer_subject, source: 'receipt', intentId: intent.id, receipt, idempotencyKey: key, actor } };
     }
 
-    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name, ipnUrl }) {
+    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name, ipnUrl, admit }) {
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const res = await fetchImpl(`${cfg.apiBase}/invoice`, {
             method: 'POST', headers: { 'x-api-key': cfg.apiKey, 'Content-Type': 'application/json' },
             body: JSON.stringify({

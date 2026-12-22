@@ -50,13 +50,15 @@ function createSquare(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return locationCache;
     }
 
-    async function createCheckout(ctx, intent, { successUrl, name }) {
+    async function createCheckout(ctx, intent, { successUrl, name, admit }) {
         if (!ready()) throw new Error('Square checkout is not enabled');
+        const location = await locationId();
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const j = await call('/v2/online-checkout/payment-links', {
             method: 'POST',
             body: JSON.stringify({
                 idempotency_key: String(intent.id).slice(0, 192),
-                quick_pay: { name: String(name || 'OpenVibe').slice(0, 255), price_money: { amount: intent.amount_cents, currency: 'USD' }, location_id: await locationId() },
+                quick_pay: { name: String(name || 'OpenVibe').slice(0, 255), price_money: { amount: intent.amount_cents, currency: 'USD' }, location_id: location },
                 checkout_options: { redirect_url: successUrl },
                 payment_note: `intent:${intent.id}`,
             }),

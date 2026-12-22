@@ -85,9 +85,11 @@ function createPaypal(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return { effect: 'none', reason: `${event.event_type} is not handled` };
     }
 
-    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name }) {
+    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name, admit }) {
+        const bearer = await token();
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const j = await json(`${cfg.apiBase}/v2/checkout/orders`, {
-            method: 'POST', headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+            method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 intent: 'CAPTURE',
                 purchase_units: [{ custom_id: intent.id, description: String(name).slice(0, 127), amount: { currency_code: 'USD', value: (intent.amount_cents / 100).toFixed(2) } }],
@@ -99,9 +101,11 @@ function createPaypal(cfg, { fetchImpl = globalThis.fetch } = {}) {
     }
 
     /** Capture an approved order; returns a settlement plan built from the capture. */
-    async function capture(ctx, intent) {
+    async function capture(ctx, intent, { admit } = {}) {
+        const bearer = await token();
+        if (admit) admit();   // the request below takes the money: nothing is awaited between this and it
         const j = await json(`${cfg.apiBase}/v2/checkout/orders/${encodeURIComponent(intent.provider_ref)}/capture`, {
-            method: 'POST', headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json', 'PayPal-Request-Id': intent.id }, body: '{}',
+            method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'PayPal-Request-Id': intent.id }, body: '{}',
         });
         const cap = j.purchase_units && j.purchase_units[0] && j.purchase_units[0].payments && j.purchase_units[0].payments.captures && j.purchase_units[0].payments.captures[0];
         if (j.status !== 'COMPLETED' || !cap) return { effect: 'none', reason: `order ${j.status}` };

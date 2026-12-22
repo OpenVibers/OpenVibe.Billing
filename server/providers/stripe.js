@@ -132,7 +132,7 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
         }
     }
 
-    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name }) {
+    async function createCheckout(ctx, intent, { successUrl, cancelUrl, name, admit }) {
         const p = new URLSearchParams();
         p.set('success_url', successUrl);
         p.set('cancel_url', cancelUrl);
@@ -149,6 +149,7 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
         } else {
             p.set('mode', 'payment');
         }
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const session = await api('POST', '/checkout/sessions', p);
         return { url: session.url, providerRef: session.id };
     }

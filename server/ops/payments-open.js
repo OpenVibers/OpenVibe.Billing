@@ -11,8 +11,9 @@
  * provider did take (its webhook, or an order captured before), so nobody ever pays for nothing.
  *
  * This module is the one gate. Every route checks it first, and the two places where a provider is asked to take money
- * (openHostedCheckout: a hosted checkout; captureOrder: an approved order) check it again at that moment, so a checkout
- * a request started before the owner closed payments is never opened after.
+ * (openHostedCheckout: a hosted checkout; captureOrder: an approved order) check it again at that moment. The last look
+ * is the adapter's own: `admit` runs with nothing awaited between it and the request that takes the money (a sign-in or
+ * a location lookup comes before it), so a payment started before the owner closed payments is never made after.
  */
 const { fail } = require('./common');
 
@@ -51,9 +52,16 @@ async function openHostedCheckout(ctx, adapter, intent, opts) {
         await intents.setStatus(ctx, intent.id, 'canceled');
         assertPaymentsOpen(ctx);
     }
-    const out = await adapter.createCheckout(ctx, intent, opts);
+    let out;
+    try { out = await adapter.createCheckout(ctx, intent, { ...opts, admit: () => assertPaymentsOpen(ctx) }); }
+    catch (e) {
+        if (e.code === 'billing.payments_closed') await intents.setStatus(ctx, intent.id, 'canceled');
+        throw e;
+    }
     if (out.providerRef) await intents.setProviderRef(ctx, intent.id, out.providerRef);
     if (out.linkId) await intents.mergeMetadata(ctx, intent.id, { checkout_link_id: out.linkId });
+    // Closed while the provider answered: nobody gets the link (so nothing can be paid), and the drain withdraws it.
+    assertPaymentsOpen(ctx);
     return out;
 }
 
@@ -64,7 +72,10 @@ async function openHostedCheckout(ctx, adapter, intent, opts) {
  * closed refusal, which may then truly say nothing was charged. A provider that cannot be asked: 502, not confirmed.
  */
 async function captureOrder(ctx, adapter, intent) {
-    if (paymentsOpen(ctx)) return await adapter.capture(ctx, intent);
+    if (paymentsOpen(ctx)) {
+        try { return await adapter.capture(ctx, intent, { admit: () => assertPaymentsOpen(ctx) }); }
+        catch (e) { if (e.code !== 'billing.payments_closed') throw e; }   // closed on the way: answered as closed, below
+    }
     if (typeof adapter.lookup !== 'function') refuseUnconfirmed(ctx, intent);
     let state;
     try { state = await adapter.lookup(ctx, intent); }
