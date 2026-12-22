@@ -34,7 +34,7 @@ const DAY = 86_400_000;
     const periodCheck = async () => (await reconcile(t.ctx, { store: false })).checks.find((c) => c.id === 'subscriptions.period_charged');
 
     // fan: two periods (first + an early renewal), and a promo allowance that must never move.
-    await fund(t, fan, 998);
+    await fund(t, fan, 1000);
     const first = await subscribe(fan);
     const renewal = await subscribe(fan);
     const subId = first.subscription.id;
@@ -105,11 +105,11 @@ const DAY = 86_400_000;
         const r = await refund(s.subscription.id, { transaction_id: s.transaction.id, reason: 'fraud review' });
         assert.strictEqual(r.status, 201, r.text);
         const m = r.json.transaction.metadata;
-        assert.deepStrictEqual([m.share_clawed_back_bits, m.unrecovered_share_bits, m.loss_cents, m.review], [100, 249, 249, 'required']);
+        assert.deepStrictEqual([m.share_clawed_back_bits, m.unrecovered_share_bits, m.loss_cents, m.review], [100, 250, 250, 'required']);
         assert.strictEqual((await t.balances(streamer.id)).payable, 0);
         assert.strictEqual((await t.balances(saver.id)).credit, 500);
         const loss = r.json.transaction.entries.find((e) => e.account.kind === 'chargeback_loss');
-        assert.strictEqual(loss.amount, -249);
+        assert.strictEqual(loss.amount, -250);
         assert.strictEqual(r.json.subscription.status, 'expired');
         assert.strictEqual(r.json.subscription.auto_renew, false);
         assert.strictEqual((await ent(saver)).active, false);

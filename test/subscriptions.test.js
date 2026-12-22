@@ -26,7 +26,7 @@ const DAY = 86_400_000;
         assert.strictEqual(sub.auto_renew, true);
         const m = r.json.transaction.metadata;
         assert.deepStrictEqual([m.cost_bits, m.share_bits, m.renewal], [500, 350, false]);
-        assert.strictEqual((await t.balances(fan.id)).credit, 501);
+        assert.strictEqual((await t.balances(fan.id)).credit, 500);
         assert.strictEqual((await t.balances(streamer.id)).payable, 350);
         const rev = r.json.transaction.entries.find((e) => e.account.kind === 'platform_revenue');
         assert.strictEqual(rev.amount, 150);
@@ -40,7 +40,7 @@ const DAY = 86_400_000;
         const r = await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: fan, streamer, source: 'credit' } });
         assert.strictEqual(r.status, 201, r.text);
         assert.strictEqual(r.json.transaction.metadata.renewal, true);
-        assert.strictEqual((await t.balances(streamer.id)).payable, 698);
+        assert.strictEqual((await t.balances(streamer.id)).payable, 700);
         const after = Date.parse(r.json.entitlement.expires_at);
         assert.strictEqual(after - before, 31 * DAY);
         await t.assertReconciled('after renewal');
@@ -61,12 +61,12 @@ const DAY = 86_400_000;
     });
 
     await check('the renewal sweep renews from credit (share credited) and ends unaffordable subs', async () => {
-        await fund(t, fan, 500 - 2); // exactly one more period (2 bits left + 497)
+        await fund(t, fan, 500); // exactly one more period
         t.clock.offset = 63 * DAY;   // both paid periods are over
         const s1 = await t.call('POST', '/api/v1/admin/sweep', { key: null });
         assert.strictEqual(s1.status, 200, s1.text);
         assert.deepStrictEqual(s1.json.renewed, [sub.id]);
-        assert.strictEqual((await t.balances(streamer.id)).payable, 698 + 350 + 350);
+        assert.strictEqual((await t.balances(streamer.id)).payable, 700 + 350 + 350);
         assert.strictEqual((await t.balances(fan.id)).credit, 0);
         t.clock.offset = 95 * DAY;
         const s2 = await t.call('POST', '/api/v1/admin/sweep', { key: null });

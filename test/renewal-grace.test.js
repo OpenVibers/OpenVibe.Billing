@@ -36,7 +36,7 @@ const DAY = 86_400_000;
     const payable = async () => (await t.balances(streamer.id)).payable;
 
     const [a, b, c, d, e] = [t.user(61), t.user(62), t.user(63), t.user(64), t.user(65)];
-    const subA = await subscribe(a, 998);   // can pay one renewal
+    const subA = await subscribe(a, 1000);   // can pay one renewal
     const subB = await subscribe(b, 500);   // fails, tops up during the grace
     const subC = await subscribe(c, 500);   // fails, never pays
     const subD = await subscribe(d, 500);   // fails, cancels during the grace
@@ -152,7 +152,7 @@ const DAY = 86_400_000;
 
     await check('a renewal reversed by a refund renews under a fresh key, with a charge and a period', async () => {
         const g = t.user(67);
-        const subG = await subscribe(g, 998);
+        const subG = await subscribe(g, 1000);
         const PG = subG.current_period_end;
         t.clock.offset += 32 * DAY;
         await sweep();
