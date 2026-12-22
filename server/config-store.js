@@ -44,7 +44,7 @@ const SCHEMA = {
     properties: {
         payments_open: {
             type: 'boolean', default: false,
-            title: 'Take payments', description: 'When on, people can pay OpenVibe with real money: buy Vibes, top up, and join a creator\u2019s membership, through every provider that is set up. Off (the default) refuses every new payment by any method and tells people, proudly, that OpenVibe is not for sale yet. Vibes people already have, refunds and cashouts keep working either way.',
+            title: 'Take payments', description: 'When on, people can pay OpenVibe with real money: buy Vibes, top up, and join a creator\u2019s membership, through every provider that is set up. Off (the default) refuses every new payment by any method and tells people why: OpenVibe is not ready to charge for yet. Tips, refunds and cashouts keep working either way.',
             'x-group': GROUP, 'x-env': 'BILLING_PAYMENTS_OPEN', 'x-danger': true,
         },
         credits: {

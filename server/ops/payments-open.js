@@ -7,7 +7,7 @@
  *   - checkouts opened before, and Stripe's own renewals, are closed at the provider (ops/payments-drain.js);
  *   - every screen that sells reads WORDS from /api/v1/rates, /api/me/vibes or the wallet and shows them in place of
  *     its form, and every refusal carries them too (details.payments), so a relay can show them as they are.
- * What still works: spending and sending Vibes people already have, refunds, cashouts, and booking a payment that a
+ * What still works: spending and sending Vibes, refunds, cashouts, and booking a payment that a
  * provider did take (its webhook, or an order captured before), so nobody ever pays for nothing.
  *
  * This module is the one gate. Every route checks it first, and the two places where a provider is asked to take money
