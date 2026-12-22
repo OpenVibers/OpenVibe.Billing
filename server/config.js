@@ -258,6 +258,14 @@ function loadConfig(env = process.env) {
             memberCreditNano: { plus: String(env.BILLING_MEMBER_AI_PLUS_NANO || '2500000000'), pro: String(env.BILLING_MEMBER_AI_PRO_NANO || '6000000000') },
         },
 
+        // More restream places (ops/restream-places.js; the owner's 12-07 §9). Off by default: nothing is sold until it
+        // is on and the owner's price-book row 'restream.places' exists. places: what one plan brings (Live caps a slot
+        // at 10 destinations, so 10 is every destination).
+        restreamPlaces: {
+            enabled: bool(env.BILLING_RESTREAM_PLACES),
+            places: Math.max(1, Math.min(10, int(env.BILLING_RESTREAM_PLACES_COUNT, 10))),
+        },
+
         // D12 `billing.vibes`: Vibes Pay limits and Get Vibes with Balance. The defaults are closed; the store in
         // server/config-store.js applies the owner's values live, with these env names as x-env pins.
         vibes: {
