@@ -21,10 +21,10 @@ const WORDS = Object.freeze({
     message: 'OpenVibe is a passion project, built in the open. It isn\u2019t where we want it to be yet, so charging you for it wouldn\u2019t feel right. '
         + 'Until we get it there, payments are off: no cards, no PayPal, no crypto. '
         + 'Come use it, read the code, and tell us what\u2019s broken. That helps more than money right now.',
-    note: 'Vibes you already have still work.',
+    note: 'Nobody but us has ever bought Vibes, and ours were a test. So nobody\u2019s out a cent.',
 });
 // Said only when Billing knows no provider was asked to take money for this request.
-const REFUSAL = 'We\u2019re not taking payments yet. We want to get OpenVibe right first. Nothing was charged, and Vibes you already have still work.';
+const REFUSAL = 'We\u2019re not taking payments yet. We want to get OpenVibe right first. Nothing was charged.';
 // Said for a checkout opened before payments closed, whose outcome the provider has not confirmed: never "nothing was charged".
 const UNCONFIRMED = 'We\u2019re not taking payments right now. This checkout was opened before we turned them off: if you finished paying, '
     + 'it is credited as soon as the provider confirms it. Do not start another payment.';
