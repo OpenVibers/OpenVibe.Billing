@@ -17,7 +17,7 @@ const { priceWords } = require('../server/prices-page');
     console.log('prices page');
     assert.strictEqual(priceWords({ kind: 'margin_percent', value: '3' }), 'What it costs us, plus 3 %');
     assert.strictEqual(priceWords({ kind: 'unit_price_nano', value: '100000000', unit: 'hour' }), '10¢ an hour');
-    assert.strictEqual(priceWords({ kind: 'unit_price_nano', value: '4990000000', unit: 'month' }), '$4.99 a month');
+    assert.strictEqual(priceWords({ kind: 'unit_price_nano', value: '5000000000', unit: 'month' }), '$5 a month');
 
     // Chrome starts while the server boots: the two are independent and each pays its own startup. The
     // launch is only awaited inside the Chrome check below, so a launch failure is still that check's failure.
@@ -39,7 +39,7 @@ const { priceWords } = require('../server/prices-page');
         assert.ok(html.includes('AI, model by model') && html.includes('What it costs us, plus 3 %'), 'AI at cost plus 3 %');
         assert.ok(html.includes('Your own GPU') && html.includes('What it costs us, plus 5 %'), 'GPU at cost plus 5 %');
         assert.ok(html.includes('A browser or desktop') && html.includes('10¢ an hour'), 'a desktop hour');
-        assert.ok(html.includes('Plus membership') && html.includes('$4.99 a month'), 'Plus');
+        assert.ok(html.includes('Plus membership') && html.includes('$5 a month'), 'Plus');
         assert.ok(html.includes('Pro membership') && html.includes('$10.00 a month'), 'Pro');
         assert.ok(html.includes('href="/policy"') && html.includes('href="/api/v1/prices"'), 'the policy and the JSON');
     });

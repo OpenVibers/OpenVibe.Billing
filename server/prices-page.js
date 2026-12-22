@@ -31,7 +31,7 @@ function priceWords(p) {
     if (p.kind === 'margin_percent') return `What it costs us, plus ${esc(p.value)} %`;
     if (p.kind === 'unit_price_nano') {
         const usd = Number(p.value) / 1e9;
-        const text = usd < 1 ? `${Math.round(usd * 100 * 100) / 100}¢` : `$${usd.toFixed(2)}`;
+        const text = usd < 1 ? `${Math.round(usd * 100 * 100) / 100}¢` : `$${usd.toFixed(2).replace(/\.00$/, '')}`;
         return `${text}${p.unit ? ` ${esc(UNIT[p.unit] || `a ${p.unit}`)}` : ''}`;
     }
     return esc(p.value);

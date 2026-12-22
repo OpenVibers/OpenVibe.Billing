@@ -147,7 +147,7 @@ function loadConfig(env = process.env) {
             priceTiers: parseTiers(env.BILLING_PRICE_TIERS),                // purchase price tiers
             minPurchaseBits: int(env.BILLING_MIN_PURCHASE_BITS, 100),
             maxBits: int(env.BILLING_MAX_BITS, 10_000_000),
-            subPriceCents: int(env.BILLING_SUB_PRICE_CENTS, 499),
+            subPriceCents: int(env.BILLING_SUB_PRICE_CENTS, 500),
             // Creator-priced subscription tiers (ops/tiers.js): the bounds a creator's monthly price must stay within,
             // and how many tiers one creator may sell. Tier 1 without a price keeps subPriceCents.
             tierMinCents: int(env.BILLING_TIER_MIN_CENTS, 100),

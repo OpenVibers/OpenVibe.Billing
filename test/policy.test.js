@@ -16,7 +16,7 @@ const { policyData } = require('../server/policy');
         ], 'tiers start at the minimum purchase and cover every amount once');
         assert.deepStrictEqual(d.purchase.tiers.map((x) => x.openvibe_keeps_pct), [33.3, 28.6, 23.1, 19.4, 16.7, 13, 9.1]);
         assert.ok(d.purchase.tiers.every((x) => x.creator_value_per_100_cents === 100), 'a creator gets $1.00 per 100 Vibes at every tier');
-        assert.deepStrictEqual(d.subscription, { price_cents: 499, period_days: 31, creator_share_pct: 70, creator_share_cents: 349, site_route_fee_pct: 10, site_route_fee_cents: 50, tier_min_price_cents: 100, tier_max_price_cents: 50000, max_tiers: 10 });
+        assert.deepStrictEqual(d.subscription, { price_cents: 500, period_days: 31, creator_share_pct: 70, creator_share_cents: 350, site_route_fee_pct: 10, site_route_fee_cents: 50, tier_min_price_cents: 100, tier_max_price_cents: 50000, max_tiers: 10 });
         assert.deepStrictEqual(d.cashout, { min_vibes: 500, min_cents: 500, hold_days: 14 });
         assert.strictEqual(d.currencies.opencoins.withdrawable, false, 'OpenCoins are never withdrawable');
         assert.strictEqual(d.currencies.channel_points.withdrawable, false);
@@ -28,7 +28,7 @@ const { policyData } = require('../server/policy');
         const html = await r.text();
         assert.ok(!/<script(?![^>]*type="application\/ld\+json")/i.test(html), 'no executable scripts');
         assert.ok(html.includes('<script type="application/ld+json">'), 'the policy page carries JSON-LD');
-        for (const s of ['$1.50', '$1.10', '33.3%', '9.1%', '$4.99', '31 days', '70%', '$3.49', '500 Vibes ($5.00)', '14 days', 'Contact@OpenVibe.Network', 'openvibe.live keeps the ledger']) {
+        for (const s of ['$1.50', '$1.10', '33.3%', '9.1%', '$5.00', '31 days', '70%', '$3.50', '500 Vibes ($5.00)', '14 days', 'Contact@OpenVibe.Network', 'openvibe.live keeps the ledger']) {
             assert.ok(html.includes(s), `the page says ${s}`);
         }
         assert.ok(html.includes('href="https://openvibe.network/terms"'), 'the terms link is the Network terms page');

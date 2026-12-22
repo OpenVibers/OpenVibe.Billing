@@ -53,15 +53,15 @@ const { boot, check, done } = require('./helpers/app');
     await check('invoice.paid credits the streamer share on the first period AND on every renewal', async () => {
         const r = await t.call('POST', '/api/v1/intents', { body: { provider: 'stripe', kind: 'subscription', subject: buyer, streamer } });
         subIntent = r.json.intent;
-        assert.strictEqual(subIntent.amount_cents, 499);
+        assert.strictEqual(subIntent.amount_cents, 500);
         assert.strictEqual(t.stripe.calls[t.stripe.calls.length - 1].body.mode, 'subscription');
         const link = await t.stripeEvent(evt('evt_2', 'checkout.session.completed', { id: 'cs_2', mode: 'subscription', subscription: 'sub_S1', metadata: { intent_id: subIntent.id } }));
         assert.strictEqual(link.json.result.effect, 'updated');
         const end1 = Math.floor(Date.now() / 1000) + 30 * 86400;
-        const first = await t.stripeEvent(evt('evt_3', 'invoice.paid', { id: 'in_1', subscription: 'sub_S1', amount_paid: 499, lines: { data: [{ period: { end: end1 } }] } }));
+        const first = await t.stripeEvent(evt('evt_3', 'invoice.paid', { id: 'in_1', subscription: 'sub_S1', amount_paid: 500, lines: { data: [{ period: { end: end1 } }] } }));
         assert.strictEqual(first.json.result.effect, 'settled', JSON.stringify(first.json));
-        assert.strictEqual((await t.balances(streamer.id)).payable, 349);
-        const renewal = await t.stripeEvent(evt('evt_4', 'invoice.paid', { id: 'in_2', subscription: 'sub_S1', amount_paid: 499, lines: { data: [{ period: { end: end1 + 30 * 86400 } }] } }));
+        assert.strictEqual((await t.balances(streamer.id)).payable, 350);
+        const renewal = await t.stripeEvent(evt('evt_4', 'invoice.paid', { id: 'in_2', subscription: 'sub_S1', amount_paid: 500, lines: { data: [{ period: { end: end1 + 30 * 86400 } }] } }));
         assert.strictEqual(renewal.json.result.effect, 'settled');
         assert.strictEqual((await t.balances(streamer.id)).payable, 698, 'share credited again on renewal');
         const e = await t.call('GET', `/api/v1/entitlements/${buyer.id}?streamer=${streamer.id}`);
@@ -71,7 +71,7 @@ const { boot, check, done } = require('./helpers/app');
     });
 
     await check('a refunded renewal is a reversal: the period is revoked, the share stays (review)', async () => {
-        const r = await t.stripeEvent(evt('evt_5', 'charge.refunded', { id: 'ch_2', invoice: 'in_2', payment_intent: 'pi_in2', amount_refunded: 499 }));
+        const r = await t.stripeEvent(evt('evt_5', 'charge.refunded', { id: 'ch_2', invoice: 'in_2', payment_intent: 'pi_in2', amount_refunded: 500 }));
         assert.strictEqual(r.json.result.effect, 'settled', JSON.stringify(r.json));
         const tx = (await t.call('GET', `/api/v1/transactions/${r.json.result.txn_id}`)).json.transaction;
         assert.strictEqual(tx.type, 'refund');

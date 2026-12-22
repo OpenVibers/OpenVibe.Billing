@@ -41,7 +41,7 @@ const { boot, check, done } = require('./helpers/app');
 
     await check('a site-routed pcsub paid to another account grants nothing and credits no share', async () => {
         const i = await intent({ kind: 'subscription', subject: victim, streamer: attacker, route: 'site' });
-        const r = await tipTo('attackerpc', { amountUsdCents: 549, appExternalRef: i.checkout_ref });
+        const r = await tipTo('attackerpc', { amountUsdCents: 550, appExternalRef: i.checkout_ref });
         assert.strictEqual(r.json.result.effect, 'none', JSON.stringify(r.json));
         assert.strictEqual((await t.balances(attacker.id)).payable, 0);
         const e = await t.call('GET', `/api/v1/entitlements/${victim.id}?streamer=${attacker.id}`, { cap: ['billing.entitlement.check'] });
@@ -52,11 +52,11 @@ const { boot, check, done } = require('./helpers/app');
         const missing = await t.call('POST', '/api/v1/intents', { cap: ['billing.intent.create'], body: { provider: 'powerchat', kind: 'subscription', subject: attacker, streamer: victim, route: 'direct' } });
         assert.strictEqual(missing.status, 422, missing.text);
         const i = await intent({ kind: 'subscription', subject: attacker, streamer: victim, route: 'direct', receiving_account: 'victimpc' });
-        const r = await tipTo('attackerpc', { amountUsdCents: 499, appExternalRef: i.checkout_ref });
+        const r = await tipTo('attackerpc', { amountUsdCents: 500, appExternalRef: i.checkout_ref });
         assert.strictEqual(r.json.result.effect, 'none', JSON.stringify(r.json));
         const e = await t.call('GET', `/api/v1/entitlements/${attacker.id}?streamer=${victim.id}`, { cap: ['billing.entitlement.check'] });
         assert.strictEqual(e.json.active, false, 'no subscription from a tip to the subscriber\'s own account');
-        const ok = await tipTo('VictimPC', { amountUsdCents: 499, appExternalRef: i.checkout_ref });
+        const ok = await tipTo('VictimPC', { amountUsdCents: 500, appExternalRef: i.checkout_ref });
         assert.strictEqual(ok.json.result.effect, 'settled', JSON.stringify(ok.json));
     });
 

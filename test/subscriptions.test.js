@@ -25,9 +25,9 @@ const DAY = 86_400_000;
         assert.strictEqual(sub.status, 'active');
         assert.strictEqual(sub.auto_renew, true);
         const m = r.json.transaction.metadata;
-        assert.deepStrictEqual([m.cost_bits, m.share_bits, m.renewal], [499, 349, false]);
+        assert.deepStrictEqual([m.cost_bits, m.share_bits, m.renewal], [500, 350, false]);
         assert.strictEqual((await t.balances(fan.id)).credit, 501);
-        assert.strictEqual((await t.balances(streamer.id)).payable, 349);
+        assert.strictEqual((await t.balances(streamer.id)).payable, 350);
         const rev = r.json.transaction.entries.find((e) => e.account.kind === 'platform_revenue');
         assert.strictEqual(rev.amount, 150);
         assert.strictEqual(r.json.entitlement.active, true);
@@ -53,20 +53,20 @@ const DAY = 86_400_000;
     });
 
     await check('a receipt-paid subscription through the API needs billing.ledger.admin', async () => {
-        const r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: t.user(33), streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'x1', amount_cents: 549, fee_cents: 50, route: 'site' } } });
+        const r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: t.user(33), streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'x1', amount_cents: 550, fee_cents: 50, route: 'site' } } });
         assert.strictEqual(r.status, 403);
-        const ok = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage', 'billing.ledger.admin'], body: { subscriber: t.user(33), streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'x1', amount_cents: 549, fee_cents: 50, route: 'site' } } });
+        const ok = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage', 'billing.ledger.admin'], body: { subscriber: t.user(33), streamer, source: 'receipt', receipt: { provider: 'powerchat', provider_ref: 'x1', amount_cents: 550, fee_cents: 50, route: 'site' } } });
         assert.strictEqual(ok.status, 201, ok.text);
-        assert.strictEqual(ok.json.transaction.metadata.share_bits, 349);
+        assert.strictEqual(ok.json.transaction.metadata.share_bits, 350);
     });
 
     await check('the renewal sweep renews from credit (share credited) and ends unaffordable subs', async () => {
-        await fund(t, fan, 499 - 2); // exactly one more period (2 bits left + 497)
+        await fund(t, fan, 500 - 2); // exactly one more period (2 bits left + 497)
         t.clock.offset = 63 * DAY;   // both paid periods are over
         const s1 = await t.call('POST', '/api/v1/admin/sweep', { key: null });
         assert.strictEqual(s1.status, 200, s1.text);
         assert.deepStrictEqual(s1.json.renewed, [sub.id]);
-        assert.strictEqual((await t.balances(streamer.id)).payable, 698 + 349 + 349);
+        assert.strictEqual((await t.balances(streamer.id)).payable, 698 + 350 + 350);
         assert.strictEqual((await t.balances(fan.id)).credit, 0);
         t.clock.offset = 95 * DAY;
         const s2 = await t.call('POST', '/api/v1/admin/sweep', { key: null });
@@ -80,7 +80,7 @@ const DAY = 86_400_000;
 
     await check('cancel keeps access until the period ends, then the sweep ends it', async () => {
         const f2 = t.user(34);
-        await fund(t, f2, 499);
+        await fund(t, f2, 500);
         const s = await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: f2, streamer, source: 'credit' } });
         const c = await t.call('POST', `/api/v1/subscriptions/${s.json.subscription.id}/cancel`, { cap: ['billing.subscription.manage'], body: {} });
         assert.strictEqual(c.status, 200, c.text);
@@ -98,7 +98,7 @@ const DAY = 86_400_000;
     await check('entitlements are answered by Billing alone, with Live absent and the Network down', async () => {
         t.network.state.down = true;
         const f3 = t.user(35);
-        await fund(t, f3, 499);
+        await fund(t, f3, 500);
         await t.call('POST', '/api/v1/subscriptions', { body: { subscriber: f3, streamer, source: 'credit' } });
         const one = await t.call('GET', `/api/v1/entitlements/${f3.id}?streamer=${streamer.id}`, { cap: ['billing.entitlement.check'] });
         assert.strictEqual(one.status, 200);

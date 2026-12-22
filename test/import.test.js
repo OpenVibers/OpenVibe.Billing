@@ -24,17 +24,17 @@ async function fabricateLive() {
             (6, 2, NULL, 100, 'cashout', 'refunded', 'Cashout to PayPal: bob@example.com', '2026-07-05 10:00:00'),
             (7, NULL, 3, 250, 'purchase', 'completed', NULL, '2026-07-06 10:00:00'),
             (8, NULL, 4, 100, 'bonus', 'completed', NULL, '2026-07-07 10:00:00'),
-            (9, 1, 2, 499, 'subscription', 'completed', NULL, '2026-07-08 10:00:00');
+            (9, 1, 2, 500, 'subscription', 'completed', NULL, '2026-07-08 10:00:00');
         INSERT INTO payment_orders (id, user_id, provider, provider_ref, kind, amount_cents, bucks, streamer_id, status, created_at) VALUES
             (1, 1, 'powerchat', NULL, 'bucks', 1300, 1000, NULL, 'credited', '2026-07-01 09:59:00'),
             (2, 1, 'stripe', 'cs_dup', 'bucks', 1300, 1000, NULL, 'credited', '2026-07-01 11:00:00'),
             (3, 1, 'stripe', 'cs_dup', 'bucks', 1300, 1000, NULL, 'pending', '2026-07-01 11:05:00'),
-            (4, 1, 'powerchat', 'site:fee=50:renew', 'subscription', 549, 0, 2, 'credited', '2026-07-08 09:00:00'),
+            (4, 1, 'powerchat', 'site:fee=50:renew', 'subscription', 550, 0, 2, 'credited', '2026-07-08 09:00:00'),
             (5, 3, 'powerchat', NULL, 'bucks', 325, 250, NULL, 'paid', '2026-07-06 09:00:00');
     `);
     const future = new Date(Date.now() + 20 * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
     await live.query(`INSERT INTO subscriptions (id, subscriber_id, streamer_id, provider, price_cents, status, auto_renew, current_period_end, created_at)
-        VALUES (1, 1, 2, 'powerchat', 549, 'active', 1, $1, '2026-07-08 09:00:00'), (2, 4, 2, 'bucks', 499, 'expired', 0, '2026-07-01 00:00:00', '2026-06-01 00:00:00')`, [future]);
+        VALUES (1, 1, 2, 'powerchat', 550, 'active', 1, $1, '2026-07-08 09:00:00'), (2, 4, 2, 'bucks', 500, 'expired', 0, '2026-07-01 00:00:00', '2026-06-01 00:00:00')`, [future]);
     return live;
 }
 
