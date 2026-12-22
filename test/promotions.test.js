@@ -53,12 +53,12 @@ const DAY = 86_400_000;
         await fund(t, ana.id, 2000);
         const j = await join(ana, 'plus');
         assert.strictEqual(j.status, 201, j.text);
-        // $4.99 less 40 % (199.6¢, rounded in the person's favour to 200¢) is $2.99.
-        assert.strictEqual((await t.balances(ana.id)).credit, 2000 - 299);
+        // $5 less 40 % is $3.
+        assert.strictEqual((await t.balances(ana.id)).credit, 2000 - 300);
         const m = await lastCharge(ana);
-        assert.strictEqual(m.price_cents, 299);
+        assert.strictEqual(m.price_cents, 300);
         assert.deepStrictEqual({ title: m.promotion.title, percent_off: m.promotion.percent_off, off_cents: m.promotion.off_cents, full_price_cents: m.promotion.full_price_cents },
-            { title: 'Launch week', percent_off: 40, off_cents: 200, full_price_cents: 499 });
+            { title: 'Launch week', percent_off: 40, off_cents: 200, full_price_cents: 500 });
         const line = labelFor({ type: 'subscription', metadata: JSON.stringify(m) }, {});
         assert.strictEqual(line.detail, 'Plus membership · Launch week: 40 % off');
         await t.assertReconciled('after a promoted membership');

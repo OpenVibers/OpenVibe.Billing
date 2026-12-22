@@ -23,6 +23,16 @@ function stable(v) {
     return JSON.stringify(v === undefined ? null : v);
 }
 
+const hashOf = (req) => crypto.createHash('sha256').update(`${req.method} ${req.baseUrl}${req.path}\n${stable(req.body || {})}`).digest('hex');
+
+/** Whether this request is a replay of one already answered (same principal, key and request), without answering it. */
+async function isReplay(db, req) {
+    const key = req.get('Idempotency-Key');
+    if (!key || !KEY_RE.test(key) || !req.principal) return false;
+    const row = await db.prepare('SELECT request_hash FROM idempotency_keys WHERE key = ?').get(`${req.principal.sub}:${key}`);
+    return !!(row && row.request_hash === hashOf(req));
+}
+
 function idempotent(db, now) {
     return async function idempotencyKey(req, res, next) {
         const key = req.get('Idempotency-Key');
@@ -30,7 +40,7 @@ function idempotent(db, now) {
             return http.sendProblem(res, 400, 'idempotency.key_required', { detail: 'mutating calls need an Idempotency-Key header (8-200 of A-Z a-z 0-9 . _ : -)', ctx: req.ov });
         }
         const scoped = `${req.principal.sub}:${key}`;
-        const hash = crypto.createHash('sha256').update(`${req.method} ${req.baseUrl}${req.path}\n${stable(req.body || {})}`).digest('hex');
+        const hash = hashOf(req);
         const row = await db.prepare('SELECT * FROM idempotency_keys WHERE key = ?').get(scoped);
         if (row) {
             if (row.request_hash !== hash) {
@@ -52,4 +62,4 @@ function idempotent(db, now) {
     };
 }
 
-module.exports = { idempotent, stable };
+module.exports = { idempotent, isReplay, stable };

@@ -28,6 +28,8 @@ async function boot(opts = {}) {
         // Today's rates unless a test schedules a change itself (test/fair-fees.test.js): a dated change in the
         // config must never make other tests read differently once its day comes.
         BILLING_NEXT_RATES_FROM: 'off',
+        // Payments are closed by default (2026-12-22, ops/payments-open.js); the money tests run with them open.
+        BILLING_PAYMENTS_OPEN: '1',
         ...(opts.env || {}),
     };
     for (const k of Object.keys(require.cache)) if (k.includes(`${path.sep}server${path.sep}`)) delete require.cache[k];

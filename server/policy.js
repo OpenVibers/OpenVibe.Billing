@@ -10,6 +10,7 @@
  * Server-rendered, no scripts, no external requests: it is linked from the terms and the Codes docs.
  */
 const express = require('express');
+const { closedNotice, paymentsState } = require('./ops/payments-open');
 const seo = require('openvibe-shared/seo');
 const { publicSiteUrl } = require('./agent-discovery');
 
@@ -101,6 +102,7 @@ th{color:var(--fg);font-weight:600}tr:last-child td{border-bottom:0}td:not(:firs
 dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0}dt{font-weight:600}dd{margin:0;color:var(--muted)}
 @media (max-width:520px){dl{grid-template-columns:1fr}dd{margin-bottom:8px}}
 </style></head><body><main>
+${d.closedNotice || ''}
 <h1>How money works on OpenVibe</h1>
 <p class="lead">What you pay, what creators receive, what OpenVibe keeps, and how cashouts and refunds work. The numbers on this page are read from the rates the ledger charges, so they are always the current ones.</p>
 <p class="meta">${esc(ledger)} Wording last changed ${esc(d.wording_date)}. Machine-readable: <a href="/policy.json">/policy.json</a>.</p>
@@ -179,11 +181,11 @@ function policyRouter({ config, now = () => Date.now() }) {
     };
     r.get('/policy', (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=300');
-        res.type('html').send(renderPolicy(data(), { baseUrl: config.baseUrl }));
+        res.type('html').send(renderPolicy({ ...data(), closedNotice: closedNotice(config) }, { baseUrl: config.baseUrl }));
     });
     r.get('/policy.json', (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=300');
-        res.json(data());
+        res.json({ ...data(), payments: paymentsState({ config }) });
     });
     return r;
 }

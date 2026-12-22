@@ -38,6 +38,7 @@ const balances = require('../ops/balance');
 const vibesPay = require('../ops/vibes');
 const memberships = require('../ops/memberships');
 const activity = require('../ops/activity');
+const { paymentsOpen, paymentsState, assertPaymentsOpen } = require('../ops/payments-open');
 const gainLoss = require('../ops/balance-changes');
 
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -90,6 +91,9 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
         res.json({
             subject: { type: 'user', id: s }, currency: 'vibes-bits',
             credit: await balance(ctx.db, A.credit(s)), payable: await balance(ctx.db, A.payable(s)), bits_per_usd: ctx.rates.bitsPerUsd, scale: ctx.rates.vibesScale,
+            // Whether Vibes can be bought now, with the words to show while not (ops/payments-open.js): the account menus
+            // and Network's wallet say "not for sale yet" from this, not "unavailable".
+            payments: paymentsState(ctx),
         });
     });
 
@@ -167,9 +171,22 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
             }
         });
 
+    // Payments closed (ops/payments-open.js): a selling route is refused before the per-person limit, so a retry reads
+    // the paused words, not "too many requests". `replay(req)` names a request already carried out: it goes on, and is
+    // answered as it was.
+    const paymentsGate = (replay) => async (req, res, next) => {
+        try {
+            if (!paymentsOpen(ctx) && !(replay && await replay(req))) assertPaymentsOpen(ctx);
+            return next();
+        } catch (e) {
+            return failure(req, res, e, 'the payment is unavailable');
+        }
+    };
+
     // Get Vibes with Balance (D12): the pack value rate, exact to the nano-USD, minted as a pack is. Behind
     // billing.vibes.from_balance (danger, off by default).
     r.post('/vibes/from-balance', express.json({ limit: '16kb' }), person, body('billing.vibes-purchase-from-balance-request@1'),
+        paymentsGate(async (req) => !!(await balances.madeBefore(ctx.db, req.person.subject, (req.body || {}).vibes, (req.body || {}).idempotency_key))),
         limits.budget('billing.vibes.from_balance', (req) => req.person && req.person.subject), async (req, res) => {
             try {
                 const body = req.body || {};
@@ -265,9 +282,10 @@ function meRouter({ ctx, config, keys, limits, adapters }) {
 
     // Start a Balance top-up (D9) with the person's own token: one of the owner's configured amounts, the owner's fee,
     // and the existing provider checkout. With the feature or its configuration off it refuses before any intent.
-    r.post('/credits/topups', express.json({ limit: '16kb' }), person,
+    r.post('/credits/topups', express.json({ limit: '16kb' }), person, paymentsGate(null),
         limits.budget('billing.credits.topup.create', (req) => req.person && req.person.subject), async (req, res) => {
-            if (!require('../ops/common').creditsOpenFor(config, req.person && req.person.subject)) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
+            // Closed, paymentsGate answered first (billing.payments_closed with its words), not "Balance is not open".
+            if (paymentsOpen(ctx) && !require('../ops/common').creditsOpenFor(config, req.person && req.person.subject)) return problem(res, 404, 'billing.not_enabled', 'Balance is not open yet');
             try {
                 const out = await topups.startTopup(ctx, adapters, { ...(req.body || {}), subject: req.person.subject });
                 return res.status(201).json(out);

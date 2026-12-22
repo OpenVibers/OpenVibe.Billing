@@ -16,17 +16,17 @@ async function fabricateLive() {
     const live = await fakeLive();
     const recent = new Date(Date.now() - 30 * 60_000).toISOString().replace('T', ' ').slice(0, 19);
     await live.exec(`
-        INSERT INTO users (id, username, openvibe_bucks_balance, openvibe_bucks_cashout_balance) VALUES (1, 'alice', 500, 0), (2, 'bob', 0, 349), (3, 'carol', 0, 0);
+        INSERT INTO users (id, username, openvibe_bucks_balance, openvibe_bucks_cashout_balance) VALUES (1, 'alice', 500, 0), (2, 'bob', 0, 350), (3, 'carol', 0, 0);
         INSERT INTO transactions (id, from_user_id, to_user_id, amount, type, status, created_at) VALUES (1, NULL, 1, 500, 'purchase', 'completed', '${recent}');
     `);
     await live.query(`INSERT INTO payment_orders (id, user_id, provider, provider_ref, kind, amount_cents, bucks, streamer_id, status, created_at) VALUES
         (1, 1, 'powerchat', NULL, 'bucks', 700, 500, NULL, 'credited', $1),
         (2, 3, 'powerchat', NULL, 'bucks', 700, 500, NULL, 'pending', $1),
-        (3, 1, 'powerchat', 'site:fee=50', 'subscription', 549, 0, 2, 'credited', $1),
+        (3, 1, 'powerchat', 'site:fee=50', 'subscription', 550, 0, 2, 'credited', $1),
         (4, 3, 'powerchat', NULL, 'bucks', 1300, 1000, NULL, 'pending', $1)`, [recent]);
     const end = new Date(Date.now() + 20 * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
     await live.query(`INSERT INTO subscriptions (id, subscriber_id, streamer_id, provider, price_cents, status, current_period_end, created_at)
-        VALUES (1, 1, 2, 'powerchat', 549, 'active', $1, $2)`, [end, recent]);
+        VALUES (1, 1, 2, 'powerchat', 550, 'active', $1, $2)`, [end, recent]);
     return live;
 }
 
@@ -75,10 +75,10 @@ async function fabricateLive() {
 
     await check('a subscription order Live credited is not paid (or granted) again either', async () => {
         const ents = (await t.db.prepare('SELECT COUNT(*) AS n FROM entitlements').get()).n;
-        const r = await tip('pcsub:3', 549);
+        const r = await tip('pcsub:3', 550);
         assert.strictEqual(JSON.parse(await result(r)).code, 'billing.intent_settled_in_live');
         assert.strictEqual((await t.db.prepare('SELECT COUNT(*) AS n FROM entitlements').get()).n, ents);
-        assert.strictEqual(await bal('creator_payable', bob), 349);
+        assert.strictEqual(await bal('creator_payable', bob), 350);
     });
 
     await check('an order Live credited AFTER the shadow import is settled-in-Live after the final import', async () => {
