@@ -180,6 +180,7 @@ async function buyVibes(ctx, { subject: rawSubject, vibes: rawVibes, idempotency
     const { db, config, rates } = ctx;
     assertEnabled(config, rawSubject);
     if (!config.vibes || !config.vibes.fromBalance) fail(404, 'billing.vibes_from_balance_disabled', 'Get Vibes with Balance is not open');
+    require('./payments-open').assertPaymentsOpen(ctx);
     await assertNotFrozen(db);
     const subject = userSubject(rawSubject, 'subject');
     const vibes = positiveInt(rawVibes, 'vibes', rates.maxBits);

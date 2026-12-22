@@ -13,6 +13,7 @@ const { prefixedId, iso } = require('../ledger');
 const { fail, positiveInt, userSubject } = require('./common');
 const { NANO_PER_CENT } = require('./credits');
 const tiers = require('./tiers');
+const { assertPaymentsOpen } = require('./payments-open');
 
 function parse(row) {
     return row ? { ...row, auto_renew: !!row.auto_renew, metadata: JSON.parse(row.metadata || '{}') } : null;
@@ -62,6 +63,7 @@ async function paypalPromo(ctx, subject) {
 }
 
 async function create(ctx, input) {
+    assertPaymentsOpen(ctx);
     const { db, rates } = ctx;
     const provider = String(input.provider || '').toLowerCase();
     if (!/^[a-z][a-z0-9_-]{1,39}$/.test(provider)) fail(422, 'billing.invalid_input', 'provider is required');
@@ -121,6 +123,7 @@ async function create(ctx, input) {
  * what the provider charges (the top-up plus the fee); the top-up itself is metadata.topup_amount_cents.
  */
 async function createCreditsTopup(ctx, { provider, subject, projectId, amountCents, feeCents, feeBps }) {
+    assertPaymentsOpen(ctx);
     const ms = ctx.now();
     const nowIso = iso(ms);
     const id = prefixedId('pi', ms);

@@ -54,6 +54,7 @@ function assertStartable(ctx, subject) {
  */
 async function startTopup(ctx, adapters, input) {
     const { config } = ctx;
+    require('./payments-open').assertPaymentsOpen(ctx);
     const t = assertStartable(ctx, input && input.subject);
     // The freeze stops money writes; opening a checkout that would take money is one, as on /api/v1/intents.
     if (await isFrozen(ctx.db)) fail(503, 'billing.frozen', 'the economy is frozen: top-ups are refused');

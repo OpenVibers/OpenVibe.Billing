@@ -13,6 +13,7 @@ const express = require('express');
 const { http, capabilities } = require('openvibe-contracts');
 const { getTxn, present: presentTxn, balance, BillingError, money } = require('../ledger');
 const { A, userSubject, positiveInt, isFrozen, fail } = require('../ops/common');
+const { paymentsOpen, paymentsState, assertPaymentsOpen } = require('../ops/payments-open');
 const { idempotent } = require('./idempotency');
 const { actorOf } = require('./auth');
 const { personOf } = require('./actor-limits');
@@ -66,6 +67,8 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
      */
     const write = (cap, handler, limit) => [auth.needs(cap), notFrozen, ...(limit ? [limit] : []), idem, wrap(handler)];
     const read = (cap, handler, limit) => [auth.needs(cap), ...(limit ? [limit] : []), wrap(handler)];
+    /** A route that takes real money: refused before the idempotency store, so the same key works once payments open. */
+    const taking = ([may, ...rest]) => [may, wrap(async (req, res, next) => { assertPaymentsOpen(ctx); next(); }), ...rest];
     // Who a money route is counted against (api/actor-limits.js): the person the body names.
     const person = (field) => (req) => personOf(req.body && req.body[field]);
     // The person a money route names must be the person the assertion names (plan H1: ADR-003, the
@@ -77,7 +80,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     // Public offers only: no customer, creator or ledger records.
     r.get('/plans', (req, res) => {
         res.set('Cache-Control', 'public, max-age=600');
-        res.json(require('../public-plans').publicPlans(ctx.rates, ctx.now()));
+        res.json({ ...require('../public-plans').publicPlans(ctx.rates, ctx.now()), payments: paymentsState(ctx) });
     });
 
     // Every price OpenVibe charges, with its history and the rule (the owner, 12-08: locked prices, shown openly).
@@ -146,12 +149,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
                 tiers: { min_price_cents: rt.tierMinCents, max_price_cents: rt.tierMaxCents, max_tiers: rt.maxTiers },
             },
             cashout: { min_bits: rt.minCashoutBits, escrow_days: rt.escrowDays },
-            providers: Object.fromEntries(Object.values(adapters).map((a) => [a.name, a.enabled])),
+            // Whether money is taken at all, with the words a selling screen shows while it is not (ops/payments-open.js).
+            payments: paymentsState(ctx),
+            providers: Object.fromEntries(Object.values(adapters).map((a) => [a.name, a.enabled && paymentsOpen(ctx)])),
         });
     }));
 
     // ── Checkout intents ─────────────────────────────────────
-    r.post('/intents', ...write(CAP.intent, async (req, res) => {
+    r.post('/intents', ...taking(write(CAP.intent, async (req, res) => {
         const b = req.body || {};
         await assertion.person(req, b.subject ? userSubject(b.subject, 'subject') : null);
         const adapter = adapters[String(b.provider || '').toLowerCase()];
@@ -174,13 +179,13 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
             }
         }
         res.status(201).json({ intent: intents.present(await intents.find(db, intent.id)), checkout_url: checkoutUrl });
-    }, limits.budget('billing.intent.create', person('subject'))));
+    }, limits.budget('billing.intent.create', person('subject')))));
     r.get('/intents/:id', ...read(CAP.intent, async (req, res) => {
         const i = await intents.find(db, req.params.id);
         if (!i) fail(404, 'billing.intent_not_found', `no intent ${req.params.id}`);
         res.json({ intent: intents.present(i) });
     }));
-    r.post('/intents/:id/capture', ...write(CAP.intent, async (req, res) => {
+    r.post('/intents/:id/capture', ...taking(write(CAP.intent, async (req, res) => {
         const i = await intents.find(db, req.params.id);
         if (!i) fail(404, 'billing.intent_not_found', `no intent ${req.params.id}`);
         const adapter = adapters[i.provider];
@@ -188,7 +193,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const plan = await adapter.capture(ctx, i);
         const result = await money(db, async () => await providers.applyPlan(ctx, plan, { id: null }));
         res.json({ result, intent: intents.present(await intents.find(db, i.id)) });
-    }));
+    })));
 
     // ── Purchases: settle a provider receipt (operator/reconciler grade) ──
     // The operator settles a provider receipt: a staff action about a payment, not a service acting
