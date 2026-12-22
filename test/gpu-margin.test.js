@@ -2,7 +2,10 @@
 /**
  * A rented GPU is charged its cost plus the person's own ai.gpu margin (the owner, 12-08: cost +5 %, locked prices;
  * ops/credits.js gpuCeiling). OpenVibe.AI works the charge out and settles at rate gpu-second@1; Billing never takes
- * more than the stated cost plus the margin the price book gives that person, whatever the caller asks.
+ * more than the stated cost plus the margin the price book gives that person, whatever the caller asks. The receipt
+ * says what was actually collected and what is still owed after the cap; a measured cost of zero is a maximum of zero,
+ * and an unknown cost or margin leaves the hold unsettled until a retry with the same key. The cap is behind
+ * BILLING_GPU_MARGIN_CAP, off by default (until OpenVibe.AI records the receipt's charge); off, nothing changes.
  */
 const assert = require('assert');
 const crypto = require('crypto');
@@ -13,10 +16,11 @@ const { post } = require('../server/ledger');
 const CAP = ['billing.credit.hold.create', 'billing.credit.hold.settle', 'billing.credit.hold.release'];
 const DAY = 86_400_000;
 const COST = 1_000_000n;   // what the GPU cost OpenVibe, nano-USD
+const key = (what) => `${what}:${crypto.randomBytes(8).toString('hex')}`;
 
 (async () => {
     console.log('gpu margin');
-    const t = await boot({ env: { BILLING_CREDITS: '1' } });
+    let t = await boot({ env: { BILLING_CREDITS: '1', BILLING_GPU_MARGIN_CAP: '1' } });
     const call = (method, path, body) => t.call(method, path, { body, cap: [...CAP, 'billing.ledger.admin'], sub: 'svc:ai' });
     const fund = (user, amount) => post(t.ctx, {
         type: 'credit', idempotencyKey: `test:fund:${crypto.randomBytes(8).toString('hex')}`, test: true,
@@ -28,25 +32,36 @@ const COST = 1_000_000n;   // what the GPU cost OpenVibe, nano-USD
         metadata: { credit: 'test_top_up' },
     });
     // A GPU rent the way OpenVibe.AI settles one (server/gpu/endpoints.js): the whole charge as the per-request part.
-    async function rent(user, askedNano, { version = 'gpu-second@1', supply = COST } = {}) {
-        await fund(user, 5_000_000);
+    async function holdFor(user, { version = 'gpu-second@1', funds = 5_000_000, max = 2_000_000 } = {}) {
+        await fund(user, funds);
         const hold = await call('POST', '/internal/credits/holds', {
-            idempotency_key: `gpu-hold:${crypto.randomBytes(8).toString('hex')}`, subject: { type: 'user', id: user.id },
-            max_nano_usd: '2000000', rate_version: version, request_fingerprint: crypto.randomBytes(8).toString('hex'), service: 'ai',
+            idempotency_key: key('gpu-hold'), subject: { type: 'user', id: user.id },
+            max_nano_usd: String(max), rate_version: version, request_fingerprint: crypto.randomBytes(8).toString('hex'), service: 'ai',
         });
         assert.strictEqual(hold.status, 201, hold.text);
-        const s = await call('POST', `/internal/credits/holds/${hold.json.hold_id}/settle`, {
-            idempotency_key: `gpu-settle:${crypto.randomBytes(8).toString('hex')}`,
-            usage: { input_tokens: 0, cached_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0 },
-            retail: { version, nano_usd_per_m: { input: '0', cached_read: '0', cache_write: '0', output: '0' }, per_request_nano_usd: String(askedNano) },
-            supply_cost_nano_usd: String(supply), byok: false, attempts: [],
-        });
-        assert.strictEqual(s.status, 201, s.text);
-        const txn = await t.db.prepare('SELECT metadata FROM transactions WHERE id = ?').get(s.json.journal_id);
+        return hold.json.hold_id;
+    }
+    const settleBody = (askedNano, { version = 'gpu-second@1', supply = COST, idem = key('gpu-settle') } = {}) => ({
+        idempotency_key: idem,
+        usage: { input_tokens: 0, cached_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0 },
+        retail: { version, nano_usd_per_m: { input: '0', cached_read: '0', cache_write: '0', output: '0' }, per_request_nano_usd: String(askedNano) },
+        supply_cost_nano_usd: String(supply), byok: false, attempts: [],
+    });
+    const settle = (holdId, body) => call('POST', `/internal/credits/holds/${holdId}/settle`, body);
+    const marginOf = async (journalId) => {
+        const txn = await t.db.prepare('SELECT metadata FROM transactions WHERE id = ?').get(journalId);
         const meta = typeof txn.metadata === 'string' ? JSON.parse(txn.metadata) : txn.metadata;
-        return { charge: s.json.charge_nano_usd, released: s.json.released_nano_usd, margin: meta.margin || null };
+        return meta.margin || null;
+    };
+    async function rent(user, askedNano, opts = {}) {
+        const s = await settle(await holdFor(user, opts), settleBody(askedNano, opts));
+        assert.strictEqual(s.status, 201, s.text);
+        return { charge: s.json.charge_nano_usd, released: s.json.released_nano_usd, margin: await marginOf(s.json.journal_id) };
     }
     const locks = async () => Number((await t.db.prepare('SELECT COUNT(*) AS n FROM price_locks').get()).n);
+    const holdRow = async (id) => t.db.prepare('SELECT status, held_nano_usd FROM credit_holds WHERE id = ?').get(id);
+    const settlements = async (id) => Number((await t.db.prepare('SELECT COUNT(*) AS n FROM credit_settlements WHERE hold_id = ?').get(id)).n);
+    const floatOf = async (user) => String(await credits.available(t.db, (await t.db.prepare(`SELECT id FROM accounts WHERE kind = 'usd_credit' AND owner_subject = ?`).get(`user:${user.id}`)).id));
 
     const early = t.user(801);
 
@@ -87,15 +102,132 @@ const COST = 1_000_000n;   // what the GPU cost OpenVibe, nano-USD
         assert.strictEqual((await rent(t.user(805), 9, { supply: 3n })).charge, '4');
     });
 
-    await check('a call that is not a GPU rent, or states no cost, is charged as asked', async () => {
+    await check('a call that is not a GPU rent is charged as asked, with or without a stated cost', async () => {
         const other = await rent(t.user(806), 1_150_000, { version: 'rc-v1' });
         assert.strictEqual(other.charge, '1150000');
         assert.strictEqual(other.margin, null);
-        const noCost = await rent(t.user(807), 1_150_000, { supply: 0n });
+        const noCost = await rent(t.user(807), 1_150_000, { version: 'rc-v1', supply: 0n });
         assert.strictEqual(noCost.charge, '1150000');
         assert.strictEqual(noCost.margin, null);
     });
 
+    // The receipts OpenVibe.AI records (server/gpu/endpoints.js settle, server/credit-settlements.js): what was collected
+    // and what is owed, after the cap, the same on every replay of the key.
+    await check('receipt: capped — charge_nano_usd is the collected cap, not what was asked', async () => {
+        const holdId = await holdFor(t.user(810));
+        const s = await settle(holdId, settleBody(1_150_000));
+        assert.strictEqual(s.status, 201, s.text);
+        assert.strictEqual(s.json.charge_nano_usd, '1020000', 'cost +2 %, today\'s margin');
+        assert.strictEqual(s.json.shortfall_nano_usd, '0');
+        assert.strictEqual(s.json.released_nano_usd, '980000');
+    });
+
+    await check('receipt: partial — what is owed is the capped charge less what was collected', async () => {
+        const user = t.user(811);
+        const holdId = await holdFor(user, { funds: 500_000, max: 500_000 });
+        const s = await settle(holdId, settleBody(1_150_000));
+        assert.strictEqual(s.status, 201, s.text);
+        assert.strictEqual(s.json.charge_nano_usd, '500000', 'all the person had');
+        assert.strictEqual(s.json.shortfall_nano_usd, '520000', '1,020,000 capped less 500,000, never 650,000 against what was asked');
+        assert.strictEqual(s.json.released_nano_usd, '0');
+        assert.strictEqual(await floatOf(user), '0');
+    });
+
+    await check('receipt: lost — the same key returns the same receipt and charges nothing more', async () => {
+        const user = t.user(812);
+        const holdId = await holdFor(user);
+        const body = settleBody(1_150_000);
+        const first = await settle(holdId, body);
+        assert.strictEqual(first.status, 201, first.text);
+        const left = await floatOf(user);
+        const again = await settle(holdId, body);
+        assert.strictEqual(again.status, 200, again.text);
+        for (const f of ['settlement_id', 'journal_id', 'charge_nano_usd', 'shortfall_nano_usd', 'released_nano_usd']) {
+            assert.strictEqual(again.json[f], first.json[f], f);
+        }
+        assert.strictEqual(await floatOf(user), left);
+        assert.strictEqual(await settlements(holdId), 1);
+    });
+
+    await check('receipt: late — a hold already expired is refused and nothing is collected', async () => {
+        const user = t.user(813);
+        const holdId = await holdFor(user);
+        t.clock.offset += 10 * 60_000;
+        await credits.sweepExpired(t.ctx);
+        const s = await settle(holdId, settleBody(1_150_000));
+        assert.strictEqual(s.status, 409, s.text);
+        assert.strictEqual(s.json.code, 'billing.hold_terminal');
+        assert.strictEqual(await settlements(holdId), 0);
+        assert.strictEqual(await floatOf(user), '5000000');
+    });
+
+    await check('zero-vs-unknown: a measured cost of zero is a maximum of zero; a zero margin is the cost', async () => {
+        const zero = await rent(t.user(814), 1_150_000, { supply: 0n });
+        assert.strictEqual(zero.charge, '0');
+        assert.strictEqual(zero.released, '2000000', 'the whole hold goes back');
+        assert.deepStrictEqual(zero.margin, { item: 'ai.gpu', percent: 2, max_nano_usd: '0', asked_nano_usd: '1150000', capped: true });
+        t.clock.offset += DAY;
+        const free = await call('POST', '/api/v1/admin/prices', { item: 'ai.gpu', kind: 'margin_percent', value: 0, note: 'the test: no margin' });
+        assert.strictEqual(free.status, 201, free.text);
+        const atCost = await rent(t.user(815), 1_150_000);
+        assert.strictEqual(atCost.charge, '1000000');
+        assert.strictEqual(atCost.margin.percent, 0);
+    });
+
+    await check('zero-vs-unknown: an unknown margin leaves the hold unsettled; the same key settles it once it is known', async () => {
+        const user = t.user(816);
+        const holdId = await holdFor(user);
+        t.clock.offset += 60_000;
+        // The owner's book gives ai.gpu as a unit price, not a margin: the person's margin is unknown.
+        const other = await call('POST', '/api/v1/admin/prices', { item: 'ai.gpu', kind: 'unit_price_nano', unit: 'hour', value: 900000, note: 'the test: no margin' });
+        assert.strictEqual(other.status, 201, other.text);
+        const body = settleBody(1_150_000);
+        const refused = await settle(holdId, body);
+        assert.strictEqual(refused.status, 503, refused.text);
+        assert.strictEqual(refused.json.code, 'billing.gpu_margin_unknown');
+        const open = await holdRow(holdId);
+        assert.deepStrictEqual([open.status, String(open.held_nano_usd)], ['active', '2000000']);
+        assert.strictEqual(await settlements(holdId), 0);
+        assert.strictEqual(await floatOf(user), '3000000', 'only the hold is reserved; nothing was charged');
+        // A non-GPU call is unchanged by the unknown GPU margin.
+        assert.strictEqual((await rent(t.user(817), 1_150_000, { version: 'rc-v1' })).charge, '1150000');
+        t.clock.offset += 60_000;
+        const back = await call('POST', '/api/v1/admin/prices', { item: 'ai.gpu', kind: 'margin_percent', value: 5, note: 'the test: the margin again' });
+        assert.strictEqual(back.status, 201, back.text);
+        const settled = await settle(holdId, body);
+        assert.strictEqual(settled.status, 201, settled.text);
+        assert.strictEqual(settled.json.charge_nano_usd, '1050000', 'cost +5 %, the margin now known');
+        const replay = await settle(holdId, body);
+        assert.strictEqual(replay.status, 200, replay.text);
+        assert.strictEqual(replay.json.settlement_id, settled.json.settlement_id);
+        assert.strictEqual(await settlements(holdId), 1);
+    });
+
+    await check('zero-vs-unknown: a GPU settle that states no cost is unknown, refused before anything moves', async () => {
+        const user = t.user(818);
+        const holdId = await holdFor(user);
+        const body = settleBody(1_150_000);
+        delete body.supply_cost_nano_usd;
+        await assert.rejects(credits.settleHold(t.ctx, { hold_id: holdId, ...body }), (e) => e.status === 503 && e.code === 'billing.gpu_cost_unknown');
+        assert.strictEqual((await holdRow(holdId)).status, 'active');
+        assert.strictEqual(await settlements(holdId), 0);
+    });
+
     await t.assertReconciled('after GPU settles');
+    await t.close();
+
+    // Off by default: until OpenVibe.AI records the charge the receipt confirms, a GPU rent is charged as asked.
+    t = await boot({ env: { BILLING_CREDITS: '1' } });
+    await check('BILLING_GPU_MARGIN_CAP unset: a GPU rent is charged as asked, no margin read, nothing deferred', async () => {
+        const before = await locks();
+        const r = await rent(t.user(820), 1_150_000);
+        assert.strictEqual(r.charge, '1150000');
+        assert.strictEqual(r.margin, null);
+        const zero = await rent(t.user(821), 1_150_000, { supply: 0n });
+        assert.strictEqual(zero.charge, '1150000');
+        assert.strictEqual(await locks(), before);
+    });
+    await t.assertReconciled('with the cap off');
+    await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -256,6 +256,9 @@ function loadConfig(env = process.env) {
             memberCredit: env.BILLING_MEMBER_AI_CREDIT !== '0',
             // The credit a paid period brings, nano-USD (plan-memberships-1208.md: Plus $2.50, Pro $6).
             memberCreditNano: { plus: String(env.BILLING_MEMBER_AI_PLUS_NANO || '2500000000'), pro: String(env.BILLING_MEMBER_AI_PRO_NANO || '6000000000') },
+            // A GPU rent is charged at most its cost plus the person's ai.gpu margin (ops/credits.js gpuCeiling). Off by
+            // default until OpenVibe.AI records the charge Billing's receipt confirms instead of the one it asked for.
+            gpuMarginCap: bool(env.BILLING_GPU_MARGIN_CAP),
         },
 
         // D12 `billing.vibes`: Vibes Pay limits and Get Vibes with Balance. The defaults are closed; the store in

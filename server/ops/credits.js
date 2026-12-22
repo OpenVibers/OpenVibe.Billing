@@ -414,24 +414,34 @@ function computeCharge(usage, retail) {
 // A rented GPU (OpenVibe.AI's own endpoints hold and settle at rate gpu-second@1) is what it cost plus the person's
 // ai.gpu margin in the price book (the owner, 12-08: cost +5 %, locked prices). The caller works the charge out; Billing
 // checks it against the cost it is told and the person's own margin, so no setting elsewhere can charge more.
+// Only with config.credits.gpuMarginCap (BILLING_GPU_MARGIN_CAP, off by default): until OpenVibe.AI records the charge
+// the receipt confirms, a capped charge would leave AI showing more than was collected.
 const GPU_RATE = /^gpu-second@/;
 const GPU_ITEM = 'ai.gpu';
+const gpuCapOn = (config) => !!(config && config.credits && config.credits.gpuMarginCap === true);
 
-/** The most a GPU settle may charge ({ item, percent, max }), or null: not a GPU rent, no stated cost, or no margin row. */
-async function gpuCeiling(db, hold, retail, supplyCost, nowMs) {
+/**
+ * The most a GPU settle may charge ({ item, percent, max }), or null when the cap does not apply (switched off, or not
+ * a GPU rent). A measured cost of zero is a maximum of zero. A cost that is not stated (null) or a margin the book
+ * does not give is unknown: the settle is refused as retryable (503) and the hold stays as it is, so the caller's
+ * retry with the same key settles it once the cost or margin is known. It is never charged as asked.
+ */
+async function gpuCeiling(config, db, hold, retail, supplyCost, nowMs) {
+    if (!gpuCapOn(config)) return null;
     if (!GPU_RATE.test(String(hold.rate_version || '')) && !GPU_RATE.test(String(retail.version || ''))) return null;
-    if (supplyCost <= 0n) return null;
+    if (supplyCost == null) fail(503, 'billing.gpu_cost_unknown', 'a GPU rent is settled against its stated supply cost; none was given, so the hold stays open');
     const percent = await priceBook.marginFor(db, hold.subject, GPU_ITEM, nowMs);
-    if (percent == null) return null;
+    if (percent == null) fail(503, 'billing.gpu_margin_unknown', 'the price book gives no ai.gpu margin for this person now, so the hold stays open until it does');
     const p = BigInt(Math.trunc(percent));
     // Rounded up to the nano, as the caller rounds it (OpenVibe.AI server/gpu/money.js withMarkup).
     return { item: GPU_ITEM, percent: Number(p), max: (supplyCost * (100n + p) + 99n) / 100n };
 }
 
 /**
- * Settle a hold. Idempotent by idempotency_key. Charges the computed retail amount, releases the rest. A GPU rent's
- * charge is never more than its cost plus the person's ai.gpu margin (gpuCeiling above).
- * Returns { settlement, replay }.
+ * Settle a hold. Idempotent by idempotency_key. Charges the computed retail amount, releases the rest. With the GPU cap
+ * on, a GPU rent's charge is never more than its cost plus the person's ai.gpu margin (gpuCeiling above). The receipt's
+ * charge_nano_usd is what was actually collected and shortfall_nano_usd what is still owed, both after the cap; a
+ * replay with the same key returns that same receipt. Returns { settlement, replay }.
  */
 async function settleHold(ctx, input) {
     const { db, config } = ctx;
@@ -442,7 +452,9 @@ async function settleHold(ctx, input) {
     const usage = input.usage || {};
     const retail = input.retail || {};
     const byok = !!input.byok;
-    const supplyCost = nano(input.supply_cost_nano_usd || '0', 'supply_cost_nano_usd');
+    // A cost that is not stated stays unknown (null) for the GPU ceiling; everywhere else it counts as 0, as before.
+    const statedCost = input.supply_cost_nano_usd == null || input.supply_cost_nano_usd === '' ? null : nano(input.supply_cost_nano_usd, 'supply_cost_nano_usd');
+    const supplyCost = statedCost == null ? 0n : statedCost;
     const attempts = Array.isArray(input.attempts) ? input.attempts : [];
 
     const tokenOk = (v) => Number.isSafeInteger(v) && v >= 0;
@@ -474,7 +486,8 @@ async function settleHold(ctx, input) {
         if (raced) return replayOf(raced);
         if (TERMINAL_STATUSES.includes(hold.status)) fail(409, 'billing.hold_terminal', `hold ${holdId} is already ${hold.status}`);
 
-        const ceiling = asked > 0n ? await gpuCeiling(db, hold, retail, supplyCost, now) : null;
+        // Before anything is written: a refused (unknown) GPU settle leaves the hold, the balance and the key untouched.
+        const ceiling = asked > 0n ? await gpuCeiling(config, db, hold, retail, statedCost, now) : null;
         const charge = ceiling && asked > ceiling.max ? ceiling.max : asked;
         await db.prepare('SELECT 1 FROM accounts WHERE id = ? FOR UPDATE').get(hold.account_id);
         const held = BigInt(String(hold.held_nano_usd));
