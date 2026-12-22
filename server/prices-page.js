@@ -11,6 +11,7 @@ const priceBook = require('./ops/price-book');
 const promotions = require('./ops/promotions');
 const { forAgents, publicSiteUrl } = require('./agent-discovery');
 const { createSchedule } = require('./rates');
+const { closedNotice } = require('./ops/payments-open');
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(require('openvibe-shared/app-icon').favicon({ site: 'network' })).replace(/'/g, '%27');
@@ -44,7 +45,7 @@ function promoRow(p) {
     return `<tr><th scope="row">${esc(p.title)}</th><td>${esc(p.percent_off)} % off</td><td>${esc(NAMES[p.item] || p.item)} · ${where}${who}</td><td>until ${esc(day(p.ends_at))}</td></tr>`;
 }
 
-function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network', bitsPerUsd = 100, vibesScale = 0 } = {}) {
+function renderPrices({ rule, current, history, promotions = [] }, { baseUrl = 'https://billing.openvibe.network', bitsPerUsd = 100, vibesScale = 0, notice = '' } = {}) {
     // The $1 figure is creator-side value at the effective rate and scale (the /api/v1/rates rule):
     // bitsPerUsd bits are $1 of creator value, read at vibesScale (100 at scale 0, 1.00 at par scale 2).
     const perUsd = Number(bitsPerUsd) > 0 ? Number(bitsPerUsd) : 100;
@@ -90,6 +91,7 @@ thead th{color:var(--fg);font-weight:600}tbody th{color:var(--fg);font-weight:60
 td:nth-child(2){white-space:nowrap;color:var(--fg)}td{color:var(--muted)}
 @media (max-width:620px){thead{display:none}table,tbody,tr,th,td{display:block;width:100%}tr{padding:10px 0;border-bottom:1px solid var(--line)}tbody th,td{border:0;padding:2px 0}td:nth-child(2){font-weight:600}}
 </style></head><body><main>
+${notice}
 <h1>Prices</h1>
 <p class="lead">OpenVibe's own charges: what they cost us, our margin and your price, read from the price book the ledger charges.</p>
 <p class="rule">${esc(rule)}</p>
@@ -126,7 +128,7 @@ function pricesRouter({ db, now = () => Date.now(), config = {} }) {
             res.setHeader('Cache-Control', `public, max-age=${pricesMaxAge(config, now())}`);
             // The effective rate and scale in force (scheduled rates once their day has come), as /api/v1/rates computes them.
             const rt = config.rates ? createSchedule(config.rates, config.ratesNext, now) : {};
-            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: rt.bitsPerUsd, vibesScale: rt.vibesScale }));
+            res.type('html').send(renderPrices(data, { baseUrl: config.baseUrl, bitsPerUsd: rt.bitsPerUsd, vibesScale: rt.vibesScale, notice: closedNotice(config) }));
         } catch (err) { next(err); }
     });
     return r;

@@ -36,7 +36,7 @@ const { policyData } = require('../server/policy');
         assert.deepStrictEqual(html.match(/<link rel="canonical" href="[^"]*">/g), [`<link rel="canonical" href="${t.config.baseUrl}/policy">`]);
         assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,%3Csvg/);
         r = await fetch(`${t.base}/policy.json`);
-        assert.deepStrictEqual(await r.json(), JSON.parse(JSON.stringify(d)));
+        assert.deepStrictEqual(await r.json(), { ...JSON.parse(JSON.stringify(d)), payments: { open: true } });
         r = await fetch(`${t.base}/robots.txt`);
         assert.strictEqual(await r.text(), 'User-agent: *\nAllow: /policy\nAllow: /prices\nAllow: /docs$\nAllow: /openapi.json$\nAllow: /.well-known/agent.json$\nDisallow: /\n');
     } finally { await t.close(); }

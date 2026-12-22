@@ -52,11 +52,27 @@ function walletRouter({ ctx, config, keys, limits, adapters }) {
             return next(e);
         }
     });
+    // Payments closed (ops/payments-open.js): refused before the per-person limit, so a retry reads the paused words and
+    // not "too many requests"; a key that already opened a checkout goes on, and is answered from what it did.
+    const { paymentsOpen, assertPaymentsOpen } = require('../ops/payments-open');
+    const closed = async (req, res, next) => {
+        if (paymentsOpen(ctx)) return next();
+        try {
+            const key = String((req.body || {}).idempotency_key || '');
+            const prior = key && await ctx.db.prepare('SELECT 1 AS x FROM wallet_checkouts WHERE subject = ? AND idempotency_key = ?').get(req.person.subject, key);
+            if (!prior) assertPaymentsOpen(ctx);
+            return next();
+        } catch (e) {
+            if (e.status && e.code) return http.sendProblem(res, e.status, e.code, { detail: e.detail || e.message, extra: e.extra && e.status < 500 ? { details: e.extra } : undefined });
+            return next(e);
+        }
+    };
     for (const [path, kind] of [['/vibes/buy', 'vibes'], ['/wallet/topups', 'topup']]) {
-        r.post(path, express.json({ limit: '4kb' }), limits.budget('billing.intent.create', (req) => req.person.subject), async (req, res, next) => {
+        r.post(path, express.json({ limit: '4kb' }), closed, limits.budget('billing.intent.create', (req) => req.person.subject), async (req, res, next) => {
             try { return res.json(await checkout.checkout(ctx, adapters, req.person.subject, kind, req.body || {})); }
             catch (e) {
-                if (e.status && e.code) return http.sendProblem(res, e.status, e.code, { detail: e.detail || e.message });
+                // details: a refusal's own data, such as the paused words of billing.payments_closed (ops/payments-open.js).
+                if (e.status && e.code) return http.sendProblem(res, e.status, e.code, { detail: e.detail || e.message, extra: e.extra && e.status < 500 ? { details: e.extra } : undefined });
                 return next(e);
             }
         });

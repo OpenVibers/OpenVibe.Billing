@@ -50,19 +50,35 @@ function createSquare(cfg, { fetchImpl = globalThis.fetch } = {}) {
         return locationCache;
     }
 
-    async function createCheckout(ctx, intent, { successUrl, name }) {
+    async function createCheckout(ctx, intent, { successUrl, name, admit }) {
         if (!ready()) throw new Error('Square checkout is not enabled');
+        const location = await locationId();
+        if (admit) admit();   // payments still open, right before the request (ops/payments-open.js)
         const j = await call('/v2/online-checkout/payment-links', {
             method: 'POST',
             body: JSON.stringify({
                 idempotency_key: String(intent.id).slice(0, 192),
-                quick_pay: { name: String(name || 'OpenVibe').slice(0, 255), price_money: { amount: intent.amount_cents, currency: 'USD' }, location_id: await locationId() },
+                quick_pay: { name: String(name || 'OpenVibe').slice(0, 255), price_money: { amount: intent.amount_cents, currency: 'USD' }, location_id: location },
                 checkout_options: { redirect_url: successUrl },
                 payment_note: `intent:${intent.id}`,
             }),
         });
         const link = j.payment_link || {};
-        return { url: link.url || link.long_url || null, providerRef: link.order_id || link.id || null };
+        // linkId: the payment link itself, which ops/payments-drain.js deletes when payments close.
+        return { url: link.url || link.long_url || null, providerRef: link.order_id || link.id || null, linkId: link.id || null };
+    }
+
+    /**
+     * Payments closed (ops/payments-drain.js): delete the payment link, so it can no longer be paid. A payment already
+     * made through it is settled by its payment.updated notice as always. A link whose id was not recorded (one opened
+     * before link ids were kept) cannot be named: answered 'not_supported'.
+     */
+    async function closeCheckout(ctx, intent) {
+        const linkId = intent.metadata && intent.metadata.checkout_link_id;
+        if (!linkId) return { action: 'not_supported', detail: 'the payment link id was not recorded' };
+        if (!ready()) throw new Error('Square checkout is not enabled');
+        await call(`/v2/online-checkout/payment-links/${encodeURIComponent(linkId)}`, { method: 'DELETE' });
+        return { action: 'deleted' };
     }
 
     async function intentOf(ctx, payment) {
@@ -120,6 +136,7 @@ function createSquare(cfg, { fetchImpl = globalThis.fetch } = {}) {
         parse(req) { const e = JSON.parse(req.rawBody.toString('utf8')); return { eventId: e.event_id ? String(e.event_id) : (e.id ? String(e.id) : null), type: String(e.type || 'unknown'), payload: e }; },
         interpret,
         createCheckout,
+        closeCheckout,
         // A payment link opens on square.link and moves to Square's checkout site.
         checkoutHosts: ['square.link', 'checkout.square.site'],
     };

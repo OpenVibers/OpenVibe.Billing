@@ -42,6 +42,11 @@ const SCHEMA = {
     type: 'object',
     additionalProperties: false,
     properties: {
+        payments_open: {
+            type: 'boolean', default: false,
+            title: 'Take payments', description: 'When on, people can pay OpenVibe with real money: buy Vibes, top up, and join a creator\u2019s membership, through every provider that is set up. Off (the default) refuses every new payment by any method and tells people why: OpenVibe is not ready to charge for yet. Tips, refunds and cashouts keep working either way.',
+            'x-group': GROUP, 'x-env': 'BILLING_PAYMENTS_OPEN', 'x-danger': true,
+        },
         credits: {
             type: 'boolean', default: false,
             title: 'Open Balance', description: 'When on, people have a Balance: services can hold and spend it, and people see it on their account. Off (the default) answers that Balance is closed. Turning it off again stops new holds; nothing already spent is undone.',
@@ -296,7 +301,7 @@ function parseAmounts(raw) {
     return { values: [...new Set(values)].sort((a, b) => a - b), ok: bad.length === 0, invalid: bad };
 }
 
-const PINNED = ['BILLING_CREDITS', 'BILLING_CREDITS_SANDBOX', 'BILLING_CREDITS_TOPUP', 'BILLING_CREDITS_TOPUP_AMOUNTS_CENTS',
+const PINNED = ['BILLING_PAYMENTS_OPEN', 'BILLING_CREDITS', 'BILLING_CREDITS_SANDBOX', 'BILLING_CREDITS_TOPUP', 'BILLING_CREDITS_TOPUP_AMOUNTS_CENTS',
     'BILLING_CREDITS_TOPUP_FEE_BPS', 'BILLING_INFERENCE_LEASE_SECONDS'];
 const VIBES_PINNED = ['BILLING_VIBES_PAY', 'BILLING_VIBES_MAX_CHARGE', 'BILLING_VIBES_DAILY_APP_SPEND', 'BILLING_VIBES_FROM_BALANCE'];
 
@@ -308,7 +313,7 @@ const VIBES_PINNED = ['BILLING_VIBES_PAY', 'BILLING_VIBES_MAX_CHARGE', 'BILLING_
 function storeEnv(env) {
     const out = { ...(env || {}) };
     for (const name of PINNED) if (out[name] != null && String(out[name]).trim() === '') delete out[name];
-    for (const name of ['BILLING_CREDITS', 'BILLING_CREDITS_SANDBOX', 'BILLING_CREDITS_TOPUP']) {
+    for (const name of ['BILLING_PAYMENTS_OPEN', 'BILLING_CREDITS', 'BILLING_CREDITS_SANDBOX', 'BILLING_CREDITS_TOPUP']) {
         if (out[name] == null) continue;
         out[name] = ['1', 'true', 'yes', 'on'].includes(String(out[name]).toLowerCase()) ? '1' : '0';
     }
@@ -328,6 +333,7 @@ function storeEnv(env) {
 function valuesFromEnv(env) {
     const on = (name) => ['1', 'true', 'yes', 'on'].includes(String(env && env[name] != null ? env[name] : '').toLowerCase());
     return {
+        payments_open: on('BILLING_PAYMENTS_OPEN'),
         credits: on('BILLING_CREDITS'),
         sandbox: on('BILLING_CREDITS_SANDBOX'),
         topup: on('BILLING_CREDITS_TOPUP'),
@@ -353,6 +359,7 @@ function vibesStoreEnv(env) {
 
 /** Apply the store's effective values to the config object the rest of the service already reads (live). */
 function applyValues(config, values) {
+    config.payments = { ...(config.payments || {}), open: values.payments_open === true };
     const credits = config.credits || (config.credits = {});
     credits.enabled = values.credits === true;
     credits.testers = Array.isArray(values.testers) ? values.testers.filter((t) => typeof t === 'string' && /^usr_[0-9A-Za-z]{8,40}$/.test(t)) : [];

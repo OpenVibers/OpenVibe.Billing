@@ -13,7 +13,8 @@ const express = require('express');
 const { http, capabilities } = require('openvibe-contracts');
 const { getTxn, present: presentTxn, balance, BillingError, money } = require('../ledger');
 const { A, userSubject, positiveInt, isFrozen, fail } = require('../ops/common');
-const { idempotent } = require('./idempotency');
+const { paymentsOpen, paymentsState, assertPaymentsOpen, openHostedCheckout, captureOrder } = require('../ops/payments-open');
+const { idempotent, isReplay } = require('./idempotency');
 const { actorOf } = require('./auth');
 const { personOf } = require('./actor-limits');
 const purchases = require('../ops/purchases');
@@ -66,6 +67,21 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
      */
     const write = (cap, handler, limit) => [auth.needs(cap), notFrozen, ...(limit ? [limit] : []), idem, wrap(handler)];
     const read = (cap, handler, limit) => [auth.needs(cap), ...(limit ? [limit] : []), wrap(handler)];
+    /**
+     * A route that takes real money: a write whose handler runs only while payments are open (ops/payments-open.js).
+     * Closed, it is refused before the per-person limit (a refusal costs no budget, so a retry reads the paused words,
+     * not "too many requests") and is not stored, so the key works once open. A replay of a call that already succeeded
+     * passes, and the idempotency store answers what it answered: never "nothing was charged" for a checkout that may
+     * have been paid.
+     */
+    const taking = (cap, handler, limit) => {
+        const [may, frozen, ...rest] = write(cap, handler, limit);
+        const open = wrap(async (req, res, next) => {
+            if (!paymentsOpen(ctx) && !(await isReplay(db, req))) assertPaymentsOpen(ctx);
+            next();
+        });
+        return [may, frozen, open, ...rest];
+    };
     // Who a money route is counted against (api/actor-limits.js): the person the body names.
     const person = (field) => (req) => personOf(req.body && req.body[field]);
     // The person a money route names must be the person the assertion names (plan H1: ADR-003, the
@@ -77,7 +93,7 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
     // Public offers only: no customer, creator or ledger records.
     r.get('/plans', (req, res) => {
         res.set('Cache-Control', 'public, max-age=600');
-        res.json(require('../public-plans').publicPlans(ctx.rates, ctx.now()));
+        res.json({ ...require('../public-plans').publicPlans(ctx.rates, ctx.now()), payments: paymentsState(ctx) });
     });
 
     // Every price OpenVibe charges, with its history and the rule (the owner, 12-08: locked prices, shown openly).
@@ -146,12 +162,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
                 tiers: { min_price_cents: rt.tierMinCents, max_price_cents: rt.tierMaxCents, max_tiers: rt.maxTiers },
             },
             cashout: { min_bits: rt.minCashoutBits, escrow_days: rt.escrowDays },
-            providers: Object.fromEntries(Object.values(adapters).map((a) => [a.name, a.enabled])),
+            // Whether money is taken at all, with the words a selling screen shows while it is not (ops/payments-open.js).
+            payments: paymentsState(ctx),
+            providers: Object.fromEntries(Object.values(adapters).map((a) => [a.name, a.enabled && paymentsOpen(ctx)])),
         });
     }));
 
     // ── Checkout intents ─────────────────────────────────────
-    r.post('/intents', ...write(CAP.intent, async (req, res) => {
+    r.post('/intents', ...taking(CAP.intent, async (req, res) => {
         const b = req.body || {};
         await assertion.person(req, b.subject ? userSubject(b.subject, 'subject') : null);
         const adapter = adapters[String(b.provider || '').toLowerCase()];
@@ -162,13 +180,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         if (adapter.createCheckout) {
             const name = intent.kind === 'purchase' ? `${intent.bits.toLocaleString('en-US')} Vibes` : 'Channel subscription (1 month)';
             try {
-                const out = await adapter.createCheckout(ctx, intent, {
+                // The one door to a provider's checkout: it reads the pause again as the provider is contacted.
+                const out = await openHostedCheckout(ctx, adapter, intent, {
                     name, successUrl: b.success_url || `${ctx.config.baseUrl}/checkout/success`, cancelUrl: b.cancel_url || `${ctx.config.baseUrl}/checkout/cancel`,
                     ipnUrl: `${ctx.config.baseUrl}/webhooks/${adapter.name}`,
                 });
-                if (out.providerRef) await intents.setProviderRef(ctx, intent.id, out.providerRef);
                 checkoutUrl = out.url || null;
             } catch (e) {
+                if (e.code === 'billing.payments_closed') throw e;
                 await intents.setStatus(ctx, intent.id, 'failed');
                 fail(502, 'billing.provider_error', `${adapter.name}: ${e.message}`);
             }
@@ -180,12 +199,13 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         if (!i) fail(404, 'billing.intent_not_found', `no intent ${req.params.id}`);
         res.json({ intent: intents.present(i) });
     }));
+    // Closed, an approved order is never captured; one an earlier call captured is still booked (captureOrder).
     r.post('/intents/:id/capture', ...write(CAP.intent, async (req, res) => {
         const i = await intents.find(db, req.params.id);
         if (!i) fail(404, 'billing.intent_not_found', `no intent ${req.params.id}`);
         const adapter = adapters[i.provider];
         if (!adapter || !adapter.capture || !adapter.enabled) fail(409, 'billing.provider_disabled', `${i.provider} has no enabled capture`);
-        const plan = await adapter.capture(ctx, i);
+        const plan = await captureOrder(ctx, adapter, i);
         const result = await money(db, async () => await providers.applyPlan(ctx, plan, { id: null }));
         res.json({ result, intent: intents.present(await intents.find(db, i.id)) });
     }));
@@ -544,6 +564,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         res.json({ event: providers.present(row) });
     }));
     r.post('/admin/sweep', auth.needs(CAP.admin), notFrozen, wrap(async (req, res) => res.json(await subscriptions.sweep(ctx))));
+    // Payments closed reaches the providers now, not at the next hourly beat (ops/payments-drain.js): open checkouts
+    // withdrawn and Stripe's renewals paused, or, once open, those pauses lifted. No money moves; what it did is listed.
+    r.post('/admin/payments/drain', auth.needs(CAP.admin), wrap(async (req, res) => {
+        const drain = require('../ops/payments-drain');
+        if (paymentsOpen(ctx) && await isFrozen(db)) fail(503, 'billing.frozen', 'the economy is frozen: the pauses are lifted after it');
+        res.json({ result: await drain.reconcile(ctx, adapters), actions: await drain.status(ctx) });
+    }));
+    r.get('/admin/payments/drain', ...read(CAP.admin, async (req, res) => res.json({ payments: paymentsState(ctx), actions: await require('../ops/payments-drain').status(ctx) })));
     r.get('/admin/import-holds', ...read(CAP.admin, async (req, res) => res.json({ holds: await db.prepare('SELECT * FROM import_holds ORDER BY live_user_id').all() })));
 
     return r;
