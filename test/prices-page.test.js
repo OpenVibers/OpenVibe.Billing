@@ -40,7 +40,7 @@ const { priceWords } = require('../server/prices-page');
         assert.ok(html.includes('Your own GPU') && html.includes('What it costs us, plus 5 %'), 'GPU at cost plus 5 %');
         assert.ok(html.includes('A browser or desktop') && html.includes('10¢ an hour'), 'a desktop hour');
         assert.ok(html.includes('Plus membership') && html.includes('$5 a month'), 'Plus');
-        assert.ok(html.includes('Pro membership') && html.includes('$10.00 a month'), 'Pro');
+        assert.ok(html.includes('Pro membership') && html.includes('$10 a month'), 'Pro');
         assert.ok(html.includes('href="/policy"') && html.includes('href="/api/v1/prices"'), 'the policy and the JSON');
     });
     await check('search engines may read it', async () => {
