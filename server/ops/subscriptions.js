@@ -82,7 +82,8 @@ async function activeEntitlements(db, subject, ms) {
 /**
  * Pay one period. input: { subscriber, streamer, source: 'credit'|'receipt', tier?, priceCents?, autoRenew?,
  *   receipt?: { provider, receiptRef, paidCents, feeCents, route, providerRef, test, periodEnd },
- *   intentId?, idempotencyKey, actor, sourceEventId, renewal? }
+ *   intentId?, idempotencyKey, actor, sourceEventId, renewal?, renewalOf?: { id, periodEnd } (the sweep's row; 409
+ *   billing.renewal_stopped unless it still renews that period) }
  */
 async function pay(ctx, input) {
     const { db, rates } = ctx;
@@ -100,6 +101,11 @@ async function pay(ctx, input) {
         }
         const ms = ctx.now();
         const prior = await findPair(db, subscriber, streamer);
+        // A sweep's renewal (renewalOf: the row it read) is decided on the row as it is now: a cancel or an erasure
+        // (server/account-data.js) that landed since is never charged, and its stop is never undone by this renewal.
+        const of = input.renewalOf;
+        if (of && !(prior && prior.id === of.id && prior.current_period_end === of.periodEnd && (prior.status === 'active' || prior.status === 'past_due')
+            && prior.auto_renew && !prior.cancel_at_period_end)) fail(409, 'billing.renewal_stopped', 'this subscription no longer renews');
         // The tier (ops/tiers.js): the caller's, else the checkout's (a provider settlement), else the running one's.
         const meta0 = (intent && intent.metadata) || {};
         const tier = input.tier != null ? tiers.tierOf(rates, input.tier) : Number(meta0.tier || (prior && prior.tier) || 1);
@@ -344,12 +350,14 @@ async function sweep(ctx, { limit = 200 } = {}) {
         try {
             const paid = await pay(ctx, {
                 subscriber: sub.subscriber, streamer: sub.streamer, source: 'credit', priceCents: sub.price_cents || rates.subPriceCents,
-                autoRenew: true, renewal: true, idempotencyKey: await renewalKey(db, sub),
+                autoRenew: true, renewal: true, idempotencyKey: await renewalKey(db, sub), renewalOf: { id: sub.id, periodEnd: sub.current_period_end },
                 actor: { principal: 'svc:billing', job: 'renewal-sweep' },
             });
             // A replay means a concurrent sweep already renewed this period: it reports it, this one skips it.
             if (paid.replay) out.skipped++; else out.renewed.push(sub.id);
         } catch (e) {
+            // Cancelled, erased or renewed since the list was read: nothing charged; the next sweep settles it as it is.
+            if (e.code === 'billing.renewal_stopped') { out.skipped++; continue; }
             if (e.code !== 'billing.insufficient_funds') throw e;
             const graceUntil = sub.grace_until || iso(end + graceMs);
             if (graceMs > 0 && now < Date.parse(graceUntil)) {
@@ -373,11 +381,44 @@ async function list(db, { subscriber, streamer, status } = {}) {
 
 /**
  * An erased account (server/account-data.js, inside the erase transaction): a subscription it pays from its Vibes never
- * renews again; the sweep ends it at the period's end, as a cancel does. A Stripe subscription renews at Stripe, not here.
+ * renews again, nor does a member's subscription to it as a creator (their Vibes would go to an account that is gone);
+ * the sweep ends it at the period's end, as a cancel does. A Stripe subscription renews at Stripe: stopErasedAtStripe.
  */
 async function stopForErasure(t, subjects, nowIso) {
     return await t.exec(`UPDATE subscriptions SET cancel_at_period_end = 1, auto_renew = 0, updated_at = $2
-        WHERE subscriber = ANY($1::text[]) AND provider <> 'stripe' AND status IN ('active', 'past_due') AND (auto_renew <> 0 OR cancel_at_period_end = 0)`, [subjects.map(String), nowIso]);
+        WHERE (subscriber = ANY($1::text[]) OR streamer = ANY($1::text[])) AND provider <> 'stripe' AND status IN ('active', 'past_due')
+          AND (auto_renew <> 0 OR cancel_at_period_end = 0)`, [subjects.map(String), nowIso]);
 }
 
-module.exports = { pay, cancel, sweep, stopForErasure, renewalKey, entitlement, activeEntitlements, revokeForTxn, setStatus, find, findPair, findByProviderRef, list, present, KIND };
+/**
+ * Stripe charges the card on its own, so the erase transaction cannot stop it: on the sweep's beat, every running Stripe
+ * subscription of an erased account (account_data_events), as the member or to the creator, is cancelled at Stripe at
+ * its period's end, then here, as cancel() does. A refusal changes nothing and is tried again on the next beat; with the
+ * Stripe adapter off they wait until it is on. A payment Stripe had already started renews the row, and the next beat
+ * cancels it again.
+ */
+async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
+    const { db } = ctx;
+    const out = { canceled: 0, failed: 0, skipped: 0 };
+    const rows = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider = 'stripe' AND s.status IN ('active', 'past_due')
+        AND s.provider_ref IS NOT NULL AND s.cancel_at_period_end = 0
+        AND EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer))
+        ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
+    const stripe = adapters && adapters.stripe;
+    for (const sub of rows) {
+        if (!stripe || !stripe.enabled || typeof stripe.cancelAtPeriodEnd !== 'function') { out.skipped++; continue; }
+        try { await stripe.cancelAtPeriodEnd(sub.provider_ref); }
+        catch { out.failed++; continue; }
+        await money(db, async () => {
+            await db.prepare('UPDATE subscriptions SET cancel_at_period_end = 1, auto_renew = 0, updated_at = ? WHERE id = ?').run(iso(ctx.now()), sub.id);
+            await enqueue(ctx, {
+                event_type: 'billing.subscription.canceled', subject: { type: 'subscription', id: sub.id },
+                payload: { subscription: present(await find(db, sub.id)), provider_sync: 'stripe_cancel_at_period_end', actor: { principal: 'svc:billing', job: 'account-erased' } },
+            });
+        });
+        out.canceled++;
+    }
+    return out;
+}
+
+module.exports = { pay, cancel, sweep, stopForErasure, stopErasedAtStripe, renewalKey, entitlement, activeEntitlements, revokeForTxn, setStatus, find, findPair, findByProviderRef, list, present, KIND };

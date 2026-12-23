@@ -41,6 +41,9 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
             if (await isFrozen(ctx.db)) return;
             const out = await subscriptions.sweep(ctx);
             if (out.renewed.length || out.expired.length || out.canceled.length || out.past_due.length) console.log(`[Billing] subscription sweep: ${out.renewed.length} renewed, ${out.past_due.length} past due, ${out.expired.length} expired, ${out.canceled.length} canceled`);
+            // Stripe renews by itself: an erased account's Stripe subscriptions are cancelled there (ops/subscriptions.js).
+            const st = await subscriptions.stopErasedAtStripe(ctx, adapters);
+            if (st.canceled || st.failed) console.log(`[Billing] erased accounts: ${st.canceled} Stripe subscriptions cancelled, ${st.failed} refused (tried again next sweep)`);
             // Memberships renew from Vibes on the same beat (ops/memberships.js).
             const m = await require('./ops/memberships').sweep(ctx);
             if (m.renewed.length || m.expired.length) console.log(`[Billing] membership sweep: ${m.renewed.length} renewed, ${m.expired.length} ended`);
