@@ -79,16 +79,22 @@ function interleaved(t, { hook = null, fail = null } = {}) {
         const twice = numbers.filter((x, i) => numbers.indexOf(x) !== i);
         assert.deepStrictEqual(twice, [], `a migration number is used twice: ${twice.join(', ')}`);
         const mine = files.find((f) => /_restream_places\.sql$/.test(f));
-        assert.ok(mine && mine === files[files.length - 1], 'the restream places migration comes after everything on main');
+        // Main's database when restream places shipped: every migration numbered before it. A later migration (one added
+        // after it, e.g. 0029) applies on top, so it has to upgrade from this one too.
+        const at = files.indexOf(mine);
+        assert.ok(mine && files.slice(0, at).every((f) => f.slice(0, 4) < mine.slice(0, 4)), 'the restream places migration comes after everything on main');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'billing-rsp-upgrade-'));
         const db = createDb({ pglite: true, service: 'billing-rsp-upgrade' });
         try {
-            for (const f of files.filter((x) => x !== mine)) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir, f));
+            for (const f of files.slice(0, at)) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir, f));
             await db.migrate({ dir, log: { log() {}, warn() {} } });
             assert.strictEqual(await db.value("SELECT to_regclass('restream_place_plans') IS NULL"), true);
             fs.copyFileSync(path.join(MIGRATIONS, mine), path.join(dir, mine));
             await db.migrate({ dir, log: { log() {}, warn() {} } });
             assert.strictEqual(await db.value("SELECT to_regclass('restream_place_plans') IS NOT NULL"), true);
+            for (const f of files.slice(at + 1)) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir, f));
+            await db.migrate({ dir, log: { log() {}, warn() {} } });
+            assert.strictEqual(await db.value("SELECT to_regclass('restream_place_plans') IS NOT NULL"), true, 'every later migration applies on top');
         } finally { await db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
     });
 

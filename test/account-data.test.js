@@ -6,8 +6,12 @@
  * prices, connected payment accounts), confirmed once with its counts. The route is loopback only and signed.
  */
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const { createDb } = require('openvibe-sdk/db');
 const { createNetworkSender, uncovered } = require('openvibe-sdk/account-data');
 const { boot, fund, check, done } = require('./helpers/app');
 const { TABLES } = require('../server/account-data');
@@ -49,6 +53,33 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
         } finally { await d.close(); }
+    });
+
+    // migrations/0029 is the newest: main's database (every migration before it, with the deletion receipts of accounts
+    // erased before this release) upgrades to it, and each of those accounts is on the stop list from then on.
+    await check('::upgrade: main\'s database upgrades to the erased subjects migration, its deletion receipts on the stop list', async () => {
+        const MIGRATIONS = path.join(__dirname, '..', 'migrations');
+        const all = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+        const numbers = all.map((f) => f.slice(0, 4));
+        assert.deepStrictEqual(numbers.filter((x, i) => numbers.indexOf(x) !== i), [], 'every migration has its own number');
+        const mine = all.find((f) => /_erased_subjects\.sql$/.test(f));
+        assert.ok(mine && mine === all[all.length - 1], 'the erased subjects migration comes after everything on main');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'billing-erased-upgrade-'));
+        const db = createDb({ pglite: true, service: 'billing-erased-upgrade' });
+        const quietLog = { log() {}, warn() {} };
+        try {
+            for (const f of all.slice(0, -1)) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir, f));
+            await db.migrate({ dir, log: quietLog });
+            assert.strictEqual(await db.value("SELECT to_regclass('erased_subjects') IS NULL"), true);
+            await db.exec(`INSERT INTO account_data_events (id, kind, subject) VALUES
+                ('del_before_1', 'deletion', 'erased-before'), ('del_before_2', 'deletion', 'erased-before'), ('exp_before', 'export', 'only-exported')`);
+            fs.copyFileSync(path.join(MIGRATIONS, mine), path.join(dir, mine));
+            await db.migrate({ dir, log: quietLog });
+            const rows = await db.prepare('SELECT subject, erased_as, source FROM erased_subjects ORDER BY subject').all();
+            assert.deepStrictEqual(rows.map((r) => ({ ...r })), [{ subject: 'erased-before', erased_as: 'erased-before', source: 'receipt' }], 'a deletion receipt, once; an export is not an erasure');
+            assert.strictEqual(await require('../server/ops/common').erased(db, ['erased-before']), true);
+            assert.strictEqual(await require('../server/ops/common').erased(db, ['only-exported']), false);
+        } finally { await db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
     });
 
     const stub = await startNetworkStub();
