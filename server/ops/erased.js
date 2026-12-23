@@ -6,9 +6,9 @@
  * again (ops/common.js erased(): the sweeps, a late receipt, a join, Stripe).
  *
  *   record(t, subjects)       inside the erase transaction (server/account-data.js): the account and each alias
- *   backfillAliases(ctx)      once: an erasure from before migration 0029 left no alias. Network says who each subject
- *                             that may still charge was merged into (identity.subject.resolve); a subject merged into an
- *                             erased account (its receipt here, or Network's tombstone) is recorded as erased. Until it
+ *   backfillAliases(ctx)      once: an erasure from before migration 0029 left no alias. Network says what each subject
+ *                             that may still charge is now (identity.subject.resolve); one Network erased (its tombstone:
+ *                             network.js survivors) or merged into an erased account is recorded as erased. Until it
  *                             has run to the end the Vibes renewals wait (server/renewal-beat.js), never charging an alias
  *                             nobody has checked; a Network failure throws and it is tried again on the next beat.
  */
@@ -50,8 +50,10 @@ async function backfillAliases(ctx) {
             checked += chunk.length;
             for (const s of chunk) {
                 const p = now.get(s);
-                if (!p || !p.subject_id || p.subject_id === s) continue;   // not merged into another account
-                if (!p.deleted && !await isErased(p.subject_id)) continue;
+                if (!p || !p.subject_id) continue;
+                // Network's own erasure tombstone (the subject resolves to itself): erased with the account it was merged
+                // into. A subject resolving to another account: merged into it, erased if that one is.
+                if (p.subject_id === s ? !p.erased : (!p.deleted && !await isErased(p.subject_id))) continue;
                 const r = await db.prepare(`INSERT INTO erased_subjects (subject, erased_as, source) VALUES (?, ?, 'network')
                     ON CONFLICT (subject) DO NOTHING`).run(s, p.subject_id);
                 found += Number(r.changes) || 0;

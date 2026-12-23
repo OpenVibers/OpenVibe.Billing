@@ -397,6 +397,9 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         assert.strictEqual(await accountData.apply(del, { send }), 'erased');
         return del;
     };
+    // Network's projection of an account it erased, the main one or one merged into it (OpenVibe.Network
+    // server/identity/account-data.js: username deleted-<last 12 of the subject>, deleted_at; subjects.js userProjection).
+    const tombstone = (who) => ({ subject: { type: 'user', id: who.id }, username: `deleted-${who.id.slice(-12).toLowerCase()}`, display_name: 'Deleted account', avatar_url: null, banned: false, deleted: true, legacy_ids: [] });
     const stripeRow = (id, subscriber, streamer, ref, end) => {
         const at = new Date(t.ctx.now()).toISOString();
         return t.db.prepare(`INSERT INTO subscriptions (id, subscriber, streamer, tier, provider, provider_ref, status, auto_renew, cancel_at_period_end, price_cents, current_period_end, created_at, updated_at)
@@ -467,8 +470,15 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         await t.db.exec("UPDATE memberships SET status = 'active', auto_renew = true, cancelled_at = NULL WHERE subject = $1", [alias.id]);
         await t.db.exec('UPDATE subscriptions SET auto_renew = 1, cancel_at_period_end = 0 WHERE subscriber = $1', [alias.id]);
         await t.db.exec("UPDATE restream_place_plans SET status = 'active', auto_renew = true, cancelled_at = NULL WHERE subject = $1", [alias.id]);
-        // Network: the alias resolves to the account it was merged into, a tombstone.
-        t.network.publicProfiles.set(alias.id, { subject: { type: 'user', id: main.id }, merged_from: alias.id, deleted: true, username: 'deleted-account' });
+        // Network, as it answers (OpenVibe.Network server/identity/subjects.js resolveBatch): a subject id resolves to
+        // itself, never to the account it was merged into. An account erased with its main one is a tombstone: deleted,
+        // and its username the erasure's deleted-<last 12 of its subject>. One merged into a live account is deleted too,
+        // but keeps its name: it was not erased, and is left alone.
+        t.network.publicProfiles.set(alias.id, tombstone(alias));
+        const folded = t.user(112);
+        await fund(t, folded, 3000);
+        assert.strictEqual((await t.call('POST', '/api/v1/memberships', { cap: ['billing.subscription.manage'], body: { subject: folded, plan: 'plus' } })).status, 201);
+        t.network.publicProfiles.set(folded.id, { subject: { type: 'user', id: folded.id }, username: 'folded', display_name: 'Deleted account', avatar_url: null, banned: false, deleted: true, legacy_ids: [] });
         const calls = [];
         const ok = { stripe: { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); } } };
         const credit = (await t.balances(alias.id)).credit;
@@ -483,7 +493,11 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
             assert.strictEqual((await t.balances(alias.id)).credit, credit, 'nothing charged while the aliases are unknown');
             out = await renewalBeat(t.ctx, ok, quiet);
             assert.ok(out.aliases.ran && out.aliases.found === 1, JSON.stringify(out.aliases));
-            assert.deepStrictEqual([out.memberships.renewed, out.restreamPlaces.renewed], [[], []], JSON.stringify(out));
+            assert.strictEqual(await t.db.value('SELECT source FROM erased_subjects WHERE subject = $1', [alias.id]), 'network', 'the alias is recorded as erased');
+            assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_subjects WHERE subject = $1', [folded.id]), 0, 'an account merged into a live one is not erased');
+            const aliasMembership = await t.db.value('SELECT id FROM memberships WHERE subject = $1', [alias.id]);
+            assert.ok(!out.memberships.renewed.includes(aliasMembership), JSON.stringify(out.memberships));
+            assert.deepStrictEqual(out.restreamPlaces.renewed, [], JSON.stringify(out.restreamPlaces));
             assert.strictEqual((await t.balances(alias.id)).credit, credit, 'nothing charged');
             assert.strictEqual(await subCharges(alias), txns, 'no renewal receipt');
             assert.strictEqual((await t.db.prepare('SELECT status FROM memberships WHERE subject = ?').get(alias.id)).status, 'expired');
@@ -493,8 +507,41 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
             const asked = t.network.resolveCalls.length;
             assert.strictEqual((await renewalBeat(t.ctx, ok, quiet)).aliases.ran, false, 'checked once');
             assert.strictEqual(t.network.resolveCalls.length, asked);
-        } finally { t.clock.offset -= 31 * 86400000; t.config.restreamPlaces.enabled = false; t.network.publicProfiles.delete(alias.id); }
+        } finally { t.clock.offset -= 31 * 86400000; t.config.restreamPlaces.enabled = false; t.network.publicProfiles.delete(alias.id); t.network.publicProfiles.delete(folded.id); }
         await t.assertReconciled('after an alias of an account erased before this release');
+    });
+
+    // The renewals the beat holds back until the aliases are checked can also be run by hand: POST /api/v1/admin/sweep.
+    await check('the manual sweep waits for the alias check too: refused while Network is down, then the alias is never charged', async () => {
+        const main = t.user(113);
+        const alias = t.user(114);
+        const other = t.user(115);
+        await fund(t, alias, 3000);
+        assert.strictEqual((await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: alias, streamer: other, source: 'credit' } })).status, 201);
+        await eraseWith(main, [alias.id], 4);
+        // As the release before left it: no alias recorded, the alias's subscription still renews, the check not run.
+        await t.db.exec('DELETE FROM erased_subjects WHERE subject = $1', [alias.id]);
+        await t.db.exec('DELETE FROM erased_alias_backfill');
+        await t.db.exec('UPDATE subscriptions SET auto_renew = 1, cancel_at_period_end = 0 WHERE subscriber = $1', [alias.id]);
+        t.network.publicProfiles.set(alias.id, tombstone(alias));
+        const credit = (await t.balances(alias.id)).credit;
+        const txns = await subCharges(alias);
+        const sweep = () => t.call('POST', '/api/v1/admin/sweep', { cap: ['billing.ledger.admin'], body: {} });
+        t.clock.offset += 31 * 86400000;
+        try {
+            t.network.state.down = true;
+            let r;
+            try { r = await sweep(); } finally { t.network.state.down = false; }
+            assert.strictEqual(r.status, 503, `Network down: the manual sweep waits (${r.text})`);
+            assert.strictEqual(r.json.code, 'billing.erased_aliases_unchecked');
+            assert.strictEqual((await t.balances(alias.id)).credit, credit, 'nothing charged while the aliases are unknown');
+            r = await sweep();
+            assert.strictEqual(r.status, 200, r.text);
+            assert.strictEqual((await t.balances(alias.id)).credit, credit, 'nothing charged');
+            assert.strictEqual(await subCharges(alias), txns, 'no renewal receipt');
+            assert.strictEqual(await t.db.value("SELECT status FROM subscriptions WHERE subscriber = $1", [alias.id]), 'canceled');
+        } finally { t.clock.offset -= 31 * 86400000; t.network.publicProfiles.delete(alias.id); }
+        await t.assertReconciled('after a manual sweep with an alias of an account erased before this release');
     });
 
     await check('an erased account, or one merged into it, joins nothing and nobody joins it: refused, nothing charged', async () => {

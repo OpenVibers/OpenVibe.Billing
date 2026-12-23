@@ -275,6 +275,23 @@ const nanoBalance = async (t, kind) => (await t.db.prepare(`SELECT COALESCE(SUM(
         await require('../server/ops/admin').setFreeze(t.ctx, { on: false });
     });
 
+    // A checkout for Vibes is refused to an erased account (ops/intents.js create); a Balance top-up is the same kind of
+    // card checkout, started from the same wallet page (/wallet/topups) or /api/me/credits/topups.
+    await check('an erased account, or one merged into it, starts no top-up: 410, no intent, no checkout', async () => {
+        const gone = t.user(209);
+        const alias = t.user(210);
+        // What the erase writes (server/account-data.js → ops/erased.js record): the account, and the one merged into it.
+        await t.db.prepare("INSERT INTO erased_subjects (subject, erased_as, source) VALUES (?, ?, 'erasure'), (?, ?, 'erasure')").run(gone.id, gone.id, alias.id, gone.id);
+        for (const who of [gone, alias]) {
+            const before = t.stripe.calls.length;
+            const r = await start({ provider: 'stripe', amount_cents: 1000 }, t.network.signUser({ subject_id: who.id, username: `u${who.id.slice(-6).toLowerCase()}` }));
+            assert.strictEqual(r.status, 410, r.text);
+            assert.strictEqual(r.json.code, 'billing.account_erased');
+            assert.strictEqual(t.stripe.calls.length, before, 'Stripe is never asked');
+            assert.strictEqual(Number(await t.db.value('SELECT COUNT(*)::int FROM payment_intents WHERE subject = $1', [who.id])), 0, 'no intent');
+        }
+    });
+
     await t.close();
     await pp.close();
 

@@ -127,6 +127,9 @@ async function create(ctx, input) {
  */
 async function createCreditsTopup(ctx, { provider, subject, projectId, amountCents, feeCents, feeBps }) {
     assertPaymentsOpen(ctx);
+    // An erased account (or one merged into it) starts no top-up either, as create() refuses its checkouts: a token still
+    // valid after the erasure would otherwise have a card charged (/api/me/credits/topups and the wallet's /wallet/topups).
+    if (await erased(ctx.db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
     const ms = ctx.now();
     const nowIso = iso(ms);
     const id = prefixedId('pi', ms);

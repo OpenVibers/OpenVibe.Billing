@@ -84,9 +84,13 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
     }
 
     /**
-     * Subject ids → Map(subject id → { subject_id, deleted } | null): the account each one is now. A subject merged into
-     * another resolves to the one it was folded into (subject_id differs from the id asked); deleted is Network's
-     * tombstone. Used once to find the aliases of accounts erased before Billing recorded them (ops/erased.js).
+     * Subject ids → Map(subject id → { subject_id, deleted, erased } | null): the account each one is now. Network
+     * resolves a subject id to itself (subject_id = the id asked), never to the account it was merged into; deleted is
+     * true for a tombstone and for an account merged into another alike. erased tells them apart: Network's erasure
+     * renames every account it erases, the account and each one merged into it, to deleted-<last 12 of its subject>
+     * (OpenVibe.Network server/identity/account-data.js); an account merged into a live one keeps its name. A subject_id
+     * that differs is still read as merged into that one. Used once to find the aliases of accounts erased before Billing
+     * recorded them (ops/erased.js).
      */
     async function survivors(subjectIds) {
         const out = new Map();
@@ -96,7 +100,9 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
             const results = await post({ subject_ids: chunk });
             for (const k of chunk) {
                 const p = results[k];
-                out.set(k, p && p.subject && p.subject.type === 'user' && typeof p.subject.id === 'string' ? { subject_id: p.subject.id, deleted: p.deleted === true } : null);
+                const ok = p && p.subject && p.subject.type === 'user' && typeof p.subject.id === 'string';
+                out.set(k, ok ? { subject_id: p.subject.id, deleted: p.deleted === true,
+                    erased: p.deleted === true && p.subject.id === k && p.username === `deleted-${k.slice(-12).toLowerCase()}` } : null);
             }
         }
         return out;
