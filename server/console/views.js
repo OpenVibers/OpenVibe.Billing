@@ -56,6 +56,9 @@ legend{padding:0 6px;font-weight:600}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}dt{color:var(--muted)}dd{margin:0}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px, 100%), 1fr));gap:16px;align-items:start}
 .shipped{max-width:1180px;margin:24px auto;padding:0 16px 24px;color:var(--muted);font-size:.85rem}
+@media (max-width:640px){table.stack thead{display:none}table.stack tr{display:block;border-bottom:1px solid var(--line)}table.stack tr:last-child{border-bottom:0}table.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:4px 10px;text-align:right}table.stack td::before{content:attr(data-k);color:var(--muted);text-align:left}}
+@media (pointer:coarse){.tabs a{min-height:44px;display:inline-flex;align-items:center}}
+.gap-top{margin-top:12px}
 `;
 const CSS_HASH = `sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}`;
 // img-src data: is the tab icon below (an inline SVG), so the browser never asks /favicon.ico (a 404 on every visit).
@@ -88,7 +91,7 @@ const okBad = (ok, yes = 'OK', no = 'FAILED') => (ok ? html`<span class="ok">${y
 
 const NAV = [
     ['/', 'Dashboard', 'dashboard'], ['/cashouts', 'Cashouts', 'cashouts'], ['/receipts', 'Receipts to review', 'receipts'],
-    ['/import-holds', 'Import holds', 'holds'], ['/reconciliation', 'Reconciliation', 'reconciliation'], ['/promotions', 'Promotions', 'promotions'], ['/freeze', 'Freeze', 'freeze'], ['/audit', 'Audit log', 'audit'],
+    ['/import-holds', 'Import holds', 'holds'], ['/reconciliation', 'Reconciliation', 'reconciliation'], ['/promotions', 'Promotions', 'promotions'], ['/processing-costs', 'Processing costs', 'costs'], ['/freeze', 'Freeze', 'freeze'], ['/audit', 'Audit log', 'audit'],
 ];
 
 // What shipped on OpenVibe.Billing: the network changelog's newest entry, rendered here as plain HTML
@@ -340,4 +343,35 @@ ${rows.length ? auditTable(rows) : html`<div class="card muted">Empty.</div>`}`,
     });
 }
 
-module.exports = { CSP, html, esc, setShipped, pages: { signIn, message, dashboard, cashouts, cashout, receipts, holds, reconciliation, reconciliationRun, freeze, audit, promotions } };
+// The real processing fees against what the packs leave over their credit (ops/processing-costs.js). Read only.
+const PROVIDER_NAMES = { paypal: 'PayPal', square: 'Square', stripe: 'Stripe', powerchat: 'PowerChat', nowpayments: 'NOWPayments' };
+function processingCosts({ staff, csrf, frozen, r }) {
+    const pct = (b) => (b == null ? '—' : `${(b / 100).toFixed(2)}%`);
+    const month = (k) => new Date(`${k}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const fee = (a) => (a.fee_known ? html`${usd(a.fee_cents)} <span class="muted">(${pct(a.fee_bps)})</span>` : html`<span class="muted">not reported</span>`);
+    const row = (a, label) => html`<tr><td data-k="Way to pay">${label}</td><td data-k="Payments">${n(a.payments)}</td><td data-k="Share of money">${pct(a.share_bps)}</td>
+<td data-k="Paid">${usd(a.paid_cents)}</td><td data-k="Over the credit"><span>${usd(a.over_cents)} <span class="muted">(${pct(a.over_all_bps)})</span></span></td>
+<td data-k="Real fees"><span>${fee(a)}</span></td><td data-k="Fee known">${n(a.fee_known)} of ${n(a.payments)}</td></tr>`;
+    const s = r.summary;
+    const p = r.proposal;
+    return layout({
+        title: 'Processing costs', section: 'costs', staff, csrf, frozen, body: html`<h1>Processing costs</h1>
+<p class="muted">What the payment providers really took, against what each pack leaves over the credit it buys, and how people paid. Vibes packs paid with money only; test payments are left out, refunds are not taken off. Months are UTC. Nothing here changes a price.</p>
+<div class="tabs">${[1, 3, 6, 12].map((m) => html`<a href="/processing-costs?months=${m}" class="${m === r.months ? 'on' : ''}">${m === 1 ? 'This month' : `${m} months`}</a>`)}</div>
+${p ? html`<div class="banner error"><strong>Proposal for the owner:</strong> the real fees were ${pct(p.fee_bps)} of what people paid, and the packs leave ${pct(p.over_bps)} over the credit (on the ${n(p.based_on)} payments whose fee is known). That is more than ${pct(r.threshold_bps)} apart, so the pack prices could be ${p.direction === 'raise' ? 'raised' : 'lowered'}. Nothing changes on its own: a new price needs the owner's yes, and is announced on the <a href="/policy">policy page</a> before its day.</div>`
+        : s.fee_known ? html`<div class="banner done">The real fees and what the packs leave over the credit are within ${pct(r.threshold_bps)} of each other. No change to propose.</div>`
+        : html`<div class="card muted">No real fees reported yet in these months, so there is nothing to compare. PayPal and Square report their fee; other ways to pay show "not reported".</div>`}
+<div class="grid gap-top">
+<div class="card"><div class="k">Payments</div><div class="v">${n(s.payments)}</div><div class="muted">${usd(s.paid_cents)} paid</div></div>
+<div class="card"><div class="k">Over the credit</div><div class="v">${pct(s.over_bps)}</div><div class="muted">on the payments whose fee is known</div></div>
+<div class="card"><div class="k">Real fees</div><div class="v">${pct(s.fee_bps)}</div><div class="muted">${usd(s.fee_cents)} · known for ${n(s.fee_known)} of ${n(s.payments)}</div></div>
+</div>
+${r.without_amounts ? html`<p class="muted">${r.without_amounts === 1 ? 'One older payment carries' : `${n(r.without_amounts)} older payments carry`} no amounts, so not counted.</p>` : ''}
+${r.months_list.length ? r.months_list.map((m) => html`<h2>${month(m.month)}</h2>
+<div class="tablewrap"><table class="stack"><thead><tr><th>Way to pay</th><th>Payments</th><th>Share of money</th><th>Paid</th><th>Over the credit</th><th>Real fees</th><th>Fee known</th></tr></thead><tbody>
+${m.providers.map((a) => row(a, PROVIDER_NAMES[a.key] || a.key))}${m.providers.length > 1 ? row(m.total, html`<strong>All</strong>`) : ''}
+</tbody></table></div>`) : html`<div class="card muted">No payments in these months.</div>`}`,
+    });
+}
+
+module.exports = { CSP, html, esc, setShipped, pages: { signIn, message, dashboard, cashouts, cashout, receipts, holds, reconciliation, reconciliationRun, freeze, audit, promotions, processingCosts } };

@@ -432,6 +432,10 @@ function consoleRouter({ ctx, adapters, keys, fetchImpl = globalThis.fetch }) {
         }
     }));
 
+    // ── Processing costs: real fees against what the packs leave over the credit (read only) ──
+    const processingCosts = require('../ops/processing-costs');
+    r.get('/processing-costs', needs(CAP.admin), wrap(async (req, res) => send(res, 200, pages.processingCosts({ ...await common(req), r: await processingCosts.report(ctx, { months: req.query.months }) }))));
+
     r.get('/audit', needs(CAP.admin), async (req, res) => send(res, 200, pages.audit({ ...await common(req), rows: await audit.list(db) })));
 
     return r;
