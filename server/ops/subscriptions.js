@@ -186,12 +186,14 @@ async function pay(ctx, input) {
         });
 
         const nowIso = iso(ms);
-        // An erased pair's Stripe subscription that Stripe was not yet told to cancel (a refusal waiting for the next beat):
-        // a receipt from another provider (a late PowerChat delivery) leaves the row Stripe's, with its Stripe id, so the
-        // retry still finds it and cancels it at Stripe; the receipt itself is booked under its own provider above.
-        const keepStripe = gone && prior && prior.provider === 'stripe' && prior.provider_ref && !prior.cancel_at_period_end
+        // A Stripe subscription Stripe was not told to cancel bills the card on its own, whatever pays this period: a
+        // payment from another provider (a PowerChat delivery, before the erasure or after it) or from Vibes leaves the
+        // row Stripe's, with its Stripe id and its renewal, so a cancel, the payments drain and an erasure
+        // (stopErasedAtStripe) still reach Stripe; the payment itself is booked under its own provider above.
+        const keepStripe = prior && prior.provider === 'stripe' && prior.provider_ref && !prior.cancel_at_period_end
             && prior.status !== 'canceled' && provider !== 'stripe';
-        const autoRenew = gone ? 0 : input.autoRenew != null ? (input.autoRenew ? 1 : 0) : (prior ? (prior.auto_renew ? 1 : 0) : (input.source === 'credit' ? 1 : 0));
+        const autoRenew = gone ? 0 : keepStripe ? (prior.auto_renew ? 1 : 0)
+            : input.autoRenew != null ? (input.autoRenew ? 1 : 0) : (prior ? (prior.auto_renew ? 1 : 0) : (input.source === 'credit' ? 1 : 0));
         let sub;
         if (prior) {
             await db.prepare(`UPDATE subscriptions SET provider = ?, provider_ref = COALESCE(?, provider_ref), route = ?, status = 'active', auto_renew = ?,
@@ -422,6 +424,10 @@ async function stopForErasure(t, subjects, nowIso) {
  * may still charge; only one Stripe itself ended (customer.subscription.deleted: 'canceled') is left alone. A refusal
  * changes nothing and is tried again on the next beat; with the Stripe adapter off they wait until it is on. A payment
  * Stripe had already started renews the row, and the next beat cancels it again.
+ * A row a release before this one handed to another provider while Stripe still billed it (a PowerChat or Vibes payment
+ * for the pair replaced provider 'stripe' but kept the Stripe id, pay() keepStripe) is cancelled at Stripe too: its
+ * provider_ref is a Stripe subscription id (sub_…) the pair paid a Stripe invoice under. Once Stripe accepts, the row is
+ * Stripe's again, told to cancel, and neither query finds it again.
  */
 async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
     const { db } = ctx;
@@ -431,13 +437,19 @@ async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
         AND (EXISTS (SELECT 1 FROM erased_subjects x WHERE x.subject = s.subscriber OR x.subject = s.streamer)
           OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer)))
         ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
+    const handedOver = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider <> 'stripe' AND left(s.provider_ref, 4) = 'sub_'
+        AND EXISTS (SELECT 1 FROM transactions x WHERE x.type = 'subscription' AND x.provider = 'stripe' AND x.from_subject = s.subscriber AND x.to_subject = s.streamer)
+        AND (EXISTS (SELECT 1 FROM erased_subjects x WHERE x.subject = s.subscriber OR x.subject = s.streamer)
+          OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer)))
+        ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
+    rows.push(...handedOver);
     const stripe = adapters && adapters.stripe;
     for (const sub of rows) {
         if (!stripe || !stripe.enabled || typeof stripe.cancelAtPeriodEnd !== 'function') { out.skipped++; continue; }
         try { await stripe.cancelAtPeriodEnd(sub.provider_ref); }
         catch { out.failed++; continue; }
         await money(db, async () => {
-            await db.prepare('UPDATE subscriptions SET cancel_at_period_end = 1, auto_renew = 0, updated_at = ? WHERE id = ?').run(iso(ctx.now()), sub.id);
+            await db.prepare("UPDATE subscriptions SET provider = 'stripe', cancel_at_period_end = 1, auto_renew = 0, updated_at = ? WHERE id = ?").run(iso(ctx.now()), sub.id);
             await enqueue(ctx, {
                 event_type: 'billing.subscription.canceled', subject: { type: 'subscription', id: sub.id },
                 payload: { subscription: present(await find(db, sub.id)), provider_sync: 'stripe_cancel_at_period_end', actor: { principal: 'svc:billing', job: 'account-erased' } },

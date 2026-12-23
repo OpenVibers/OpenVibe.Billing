@@ -759,6 +759,147 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         assert.strictEqual(during, null, 'the erasure landed during the sign-in');
     });
 
+    // Review of f348ffc9, point 3: a PowerChat payment that settles BEFORE the erasure, while Stripe still bills the pair.
+    await check("a PowerChat payment before the erasure leaves the Stripe subscription Stripe's: the erasure cancels it at Stripe", async () => {
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(140);
+        const creator2 = t.user(141);
+        await stripeRow('sub_pc_before', member, creator2, 'sub_STRIPE_PC_BEFORE', new Date(t.ctx.now() + 20 * 86400000).toISOString());
+        const i = await t.call('POST', '/api/v1/intents', { cap: ['billing.intent.create'], body: { provider: 'powerchat', kind: 'subscription', subject: member, streamer: creator2, route: 'site', auto_renew: true } });
+        assert.strictEqual(i.status, 201, i.text);
+        const eventId = `don-pc-before-${ulid()}`;
+        const delivered = await t.powerchat({ type: 'donation.completed', streamer: { id: 'pc1', username: 'openvibe' }, data: { eventId, amountUsdCents: i.json.intent.amount_cents, appExternalRef: i.json.intent.checkout_ref } });
+        assert.ok(delivered.status < 300, JSON.stringify(delivered.json));
+        await require('../server/providers').processPending(t.ctx, t.app.locals.adapters);
+        assert.strictEqual(Number(await t.db.value('SELECT COUNT(*)::int FROM transactions WHERE receipt_ref = $1 AND provider = $2', [`powerchat:${eventId}`, 'powerchat'])), 1, 'the PowerChat payment is booked as PowerChat');
+        const row = await subs.find(t.db, 'sub_pc_before');
+        assert.ok(row.provider === 'stripe' && row.provider_ref === 'sub_STRIPE_PC_BEFORE' && row.auto_renew && !row.cancel_at_period_end, `Stripe still bills it, so it stays Stripe's: ${JSON.stringify(row)}`);
+        await erase(member, 'A');
+        const calls = [];
+        const out = await subs.stopErasedAtStripe(t.ctx, { stripe: { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); } } });
+        assert.ok(calls.includes('sub_STRIPE_PC_BEFORE') && out.canceled >= 1, `the card is cancelled at Stripe: ${JSON.stringify({ calls, out })}`);
+        assert.ok((await subs.find(t.db, 'sub_pc_before')).cancel_at_period_end);
+        await t.assertReconciled('after a PowerChat payment before the erasure of a Stripe pair');
+    });
+
+    // The same, left by the release before this one: the row already says PowerChat, with the Stripe id kept.
+    await check('a Stripe subscription an earlier release handed to PowerChat is still cancelled at Stripe once, after the erasure', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(142);
+        const creator2 = t.user(143);
+        const paid = await subs.pay(t.ctx, { subscriber: member.id, streamer: creator2.id, source: 'receipt', autoRenew: true,
+            receipt: { provider: 'stripe', receiptRef: `stripe:in_${ulid()}`, paidCents: 499, feeCents: 0, providerRef: 'sub_STRIPE_HANDED_OVER' },
+            idempotencyKey: `stripe-handed-${ulid()}`, actor: { principal: 'svc:test' } });
+        await t.db.exec("UPDATE subscriptions SET provider = 'powerchat', route = 'site' WHERE id = $1", [paid.subscription.id]);
+        await erase(member, 'B');
+        const calls = [];
+        const stripe = { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); } };
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls.filter((r) => r === 'sub_STRIPE_HANDED_OVER'), ['sub_STRIPE_HANDED_OVER'], `cancelled at Stripe: ${JSON.stringify(calls)}`);
+        const row = await subs.find(t.db, paid.subscription.id);
+        assert.ok(row.provider === 'stripe' && row.cancel_at_period_end, JSON.stringify(row));
+        calls.length = 0;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.ok(!calls.includes('sub_STRIPE_HANDED_OVER'), 'once');
+        await t.assertReconciled('after a Stripe subscription handed to PowerChat');
+    });
+
+    // Review of f348ffc9, points 4 and 6: Network names at most 50 aliases with a deletion
+    // (OpenVibe.Network server/identity/account-data.js); the 51st is found by asking it.
+    const fifty = () => Array.from({ length: 50 }, () => `usr_${ulid()}`);
+    await check('an account erased with more than 50 merged into it: the alias Network left out is asked about, never charged', async () => {
+        const { renewalBeat } = require('../server/renewal-beat');
+        const main = t.user(144);
+        const alias51 = t.user(145);
+        const fanA = t.user(146);
+        const fanB = t.user(147);
+        for (const who of [fanA, fanB]) await fund(t, who, 3000);
+        assert.strictEqual((await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fanA, streamer: alias51, source: 'credit' } })).status, 201);
+        // An answer kept from before the erasure ("not erased" then) is dropped by it.
+        await t.db.exec('INSERT INTO erased_alias_checked (subject) VALUES ($1) ON CONFLICT DO NOTHING', [alias51.id]);
+        t.network.publicProfiles.set(alias51.id, tombstone(alias51));
+        await t.db.exec('INSERT INTO erased_alias_backfill (id, checked, found) VALUES (1, 0, 0) ON CONFLICT (id) DO NOTHING');
+        const before = Number(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_backfill'));
+        try {
+            await eraseWith(main, fifty(), 'A');
+            assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_subjects WHERE subject = $1', [alias51.id]), 0, 'the 51st is not named');
+            assert.deepStrictEqual([before, Number(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_backfill'))], [1, 0], 'the one-time check runs again');
+            assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_checked WHERE subject = $1', [alias51.id]), 0, 'the earlier answer is dropped');
+            const credit = (await t.balances(fanB.id)).credit;
+            t.network.state.down = true;
+            let r;
+            try { r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fanB, streamer: alias51, source: 'credit' } }); }
+            finally { t.network.state.down = false; }
+            assert.deepStrictEqual([r.status, r.json.code], [503, 'billing.erased_aliases_unchecked'], r.text);
+            r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fanB, streamer: alias51, source: 'credit' } });
+            assert.deepStrictEqual([r.status, r.json.code], [410, 'billing.account_erased'], r.text);
+            assert.strictEqual((await t.balances(fanB.id)).credit, credit, "the fan's Vibes stay theirs");
+            const creditA = (await t.balances(fanA.id)).credit;
+            const txnsA = await subCharges(fanA);
+            t.clock.offset += 31 * 86400000;
+            try {
+                const out = await renewalBeat(t.ctx, {}, quiet);
+                assert.ok(out.aliases.ran, JSON.stringify(out.aliases));
+                assert.strictEqual((await t.balances(fanA.id)).credit, creditA, 'the fan of the 51st is not renewed into the erased account');
+                assert.strictEqual(await subCharges(fanA), txnsA, 'no renewal receipt');
+            } finally { t.clock.offset -= 31 * 86400000; }
+        } finally { t.network.publicProfiles.delete(alias51.id); }
+        await t.assertReconciled('after an erasure with more than 50 aliases');
+    });
+
+    await check('a "not erased" Network gave while such an erasure landed is neither used nor kept', async () => {
+        const erasedOps = require('../server/ops/erased');
+        const main = t.user(148);
+        const someone = t.user(149);
+        const network = t.ctx.network;
+        const real = network.survivors;
+        network.survivors = async (list) => { const out = await real(list); await eraseWith(main, fifty(), 'B'); return out; };
+        try {
+            await assert.rejects(erasedOps.assertChecked(t.ctx, [someone.id]), (e) => e.code === 'billing.erased_aliases_unchecked');
+        } finally { network.survivors = real; }
+        assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_checked WHERE subject = $1', [someone.id]), 0, 'not kept');
+        await erasedOps.assertChecked(t.ctx, [someone.id]);
+        assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_checked WHERE subject = $1', [someone.id]), 1, 'asked again, then kept');
+        // The one-time check that a gap overtakes is not done either: the renewals keep waiting.
+        await t.db.exec('DELETE FROM erased_alias_backfill');
+        network.survivors = async (list) => { const out = await real(list); await eraseWith(t.user(150), fifty(), 'C'); return out; };
+        try { await assert.rejects(erasedOps.backfillAliases(t.ctx), /deleted while Network was asked/); } finally { network.survivors = real; }
+        assert.strictEqual(Number(await t.db.value('SELECT COUNT(*)::int FROM erased_alias_backfill')), 0);
+        assert.ok((await erasedOps.backfillAliases(t.ctx)).ran);
+    });
+
+    await check('a wallet checkout refused while Network cannot say whether the account was erased keeps no claim: the same key works', async () => {
+        const wallet = require('../server/ops/wallet-checkout');
+        const buyer = t.user(151);
+        let created = 0;
+        const adapters = { stripe: { name: 'stripe', enabled: true, checkoutHosts: ['checkout.stripe.com'],
+            async createCheckout() { created++; return { url: 'https://checkout.stripe.com/c/pay/cs_after_503', providerRef: `cs_after_503_${created}` }; } } };
+        const input = { provider: 'stripe', vibes: 1000, idempotency_key: 'erased-503-key-0001' };
+        const authority = t.ctx.config.authority;
+        t.ctx.config.authority = 'billing';
+        // An erasure from before migration 0029 exists, so the buyer is asked about first (ops/erased.js assertChecked).
+        await t.db.exec('DELETE FROM erased_alias_gaps');
+        const oldMain = t.user(153);
+        const oldAlias = t.user(154);
+        await eraseBefore0029(oldMain, oldAlias, 8);
+        try {
+            t.network.state.down = true;
+            try { await assert.rejects(wallet.checkout(t.ctx, adapters, buyer.id, 'vibes', input), (e) => e.code === 'billing.erased_aliases_unchecked'); }
+            finally { t.network.state.down = false; }
+            assert.strictEqual(created, 0, 'no provider was contacted');
+            const later = await wallet.checkout(t.ctx, adapters, buyer.id, 'vibes', input);
+            assert.deepStrictEqual([later.checkout_url, created], ['https://checkout.stripe.com/c/pay/cs_after_503', 1], 'the same key opens it once Network answers');
+            const again = await wallet.checkout(t.ctx, adapters, buyer.id, 'vibes', input);
+            assert.deepStrictEqual([again.checkout_url, again.intent.id, created], [later.checkout_url, later.intent.id, 1], 'and replays it after');
+            // Erased: 410, and the same key says so again (never "pending").
+            const gone = t.user(152);
+            await erase(gone, 'C');
+            const key = { ...input, idempotency_key: 'erased-410-key-0001' };
+            for (let k = 0; k < 2; k++) await assert.rejects(wallet.checkout(t.ctx, adapters, gone.id, 'vibes', key), (e) => e.code === 'billing.account_erased');
+            assert.strictEqual(created, 1);
+        } finally { t.ctx.config.authority = authority; await undoBefore0029(oldMain, oldAlias); }
+    });
+
     await check('the route is loopback only and signed', async () => {
         const unsigned = await fetch(`${t.base}/internal/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         assert.strictEqual(unsigned.status, 401);

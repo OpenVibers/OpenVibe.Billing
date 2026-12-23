@@ -33,3 +33,13 @@ CREATE TABLE erased_alias_checked (
     subject text COLLATE "C" PRIMARY KEY,
     checked_at timestamptz NOT NULL DEFAULT now()
 );
+-- An erasure whose alias list may be cut short: Network sends at most 50 aliases with a deletion (OpenVibe.Network
+-- server/identity/account-data.js), so an account erased with more merged into it names only the first 50. One row per
+-- such erasure (server/account-data.js), no subject in it: from then on every subject is asked about again before it is
+-- charged (ops/erased.js assertChecked), and the one-time check runs again over everything that renews (backfillAliases);
+-- an answer Network gave before the row was written is never kept.
+CREATE TABLE erased_alias_gaps (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    aliases integer NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);

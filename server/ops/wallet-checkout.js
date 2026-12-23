@@ -29,6 +29,9 @@ function offers(ctx, adapters, subject) {
     };
 }
 
+// The refusals that leave nothing behind a claimed key (see checkout's catch).
+const RELEASED = new Set(['billing.payments_closed', 'billing.erased_aliases_unchecked', 'billing.account_erased']);
+
 async function checkout(ctx, adapters, subject, kind, input) {
     const key = idempotencyKey(input.idempotency_key);
     const provider = String(input.provider || '');
@@ -71,9 +74,11 @@ async function checkout(ctx, adapters, subject, kind, input) {
             result = { intent: intents.present(await intents.find(ctx.db, intent.id)), checkout_url: opened.url || null };
         }
     } catch (e) {
-        // Payments closed after the claim: no link was handed out, so nothing can be paid, the result is certain and the
-        // claim is released. The same key opens the checkout the day payments open, instead of "pending" forever.
-        if (e.code === 'billing.payments_closed') {
+        // Refused before any provider was contacted, so nothing can be paid, the result is certain and the claim is
+        // released: payments closed after the claim (the same key opens the checkout the day payments open, instead of
+        // "pending" forever), or the account erased or not yet checkable against the erasures (ops/erased.js: intents.js
+        // refuses before it writes an intent; the same key answers 410 again, or opens the checkout once Network answers).
+        if (RELEASED.has(e.code)) {
             await ctx.db.prepare('DELETE FROM wallet_checkouts WHERE subject = ? AND idempotency_key = ? AND response IS NULL').run(subject, key);
         }
         throw e;
