@@ -54,6 +54,9 @@ const TABLES = [
     // Ask 273: the "since I last looked" cursor is ephemeral UI state, not the person's data: no export
     // file, erased with the account like staff sessions.
     { table: 'balance_reads', subject: 'subject', file: null },
+    // Network's answer that this account is not erased (ops/erased.js assertChecked): a cache, no export file, and it goes
+    // with the account (erased_subjects then names it instead).
+    { table: 'erased_alias_checked', subject: 'subject', file: null },
     // Locked prices (12-08): the day this person's prices are locked to is theirs to see, and goes with the account.
     { table: 'price_locks', subject: 'subject', file: 'price-lock.json', columns: ['locked_at', 'created_at'] },
     // Founders (12-07): a person's seat, rank and year are theirs to see.

@@ -123,6 +123,8 @@ async function charge(ctx, { subject, idempotencyKey, actor, price, offer, planI
 async function join(ctx, { subject, offer, idempotencyKey, actor, site = null }) {
     const approved = approvedOffer(offer);
     const { db } = ctx;
+    // An alias of an account erased before migration 0029 that nothing has asked Network about yet (ops/erased.js).
+    await require('./erased').assertChecked(ctx, [subject]);
     return await money(db, async () => {
         // A retry of a committed purchase answers its receipt, even when the answer was lost or the plan changed since;
         // the same key for another purchase or another offer is refused, never a second charge.

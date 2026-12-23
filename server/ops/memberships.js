@@ -117,6 +117,8 @@ async function grantEntitlement(db, subject, plan, start, end, txnId, nowMs) {
 async function join(ctx, { subject, plan, idempotencyKey, actor, site = null }) {
     if (!PLANS.includes(plan)) fail(422, 'billing.invalid_input', `plan must be one of ${PLANS.join(', ')}`);
     const { db } = ctx;
+    // An alias of an account erased before migration 0029 that nothing has asked Network about yet (ops/erased.js).
+    await require('./erased').assertChecked(ctx, [subject]);
     return await money(db, async () => {
         const replay = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(idempotencyKey);
         if (replay) return { membership: present(await openOf(db, subject), ctx.now()), replay: true };

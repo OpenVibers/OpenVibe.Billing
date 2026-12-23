@@ -606,6 +606,159 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         await t.assertReconciled('after joins of erased accounts are refused');
     });
 
+    // Review of 25dd0eb0, point 4: Stripe refused the cancellation, then a late PowerChat receipt for the same member and
+    // creator settled. The row must stay Stripe's, so the retry still cancels the card at Stripe.
+    await check("a late PowerChat receipt for an erased pair leaves the Stripe subscription Stripe's: the retry cancels it at Stripe", async () => {
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(120);
+        const creator2 = t.user(121);
+        await stripeRow('sub_erase_pc_late', member, creator2, 'sub_STRIPE_PC_LATE', new Date(t.ctx.now() + 20 * 86400000).toISOString());
+        const i = await t.call('POST', '/api/v1/intents', { cap: ['billing.intent.create'], body: { provider: 'powerchat', kind: 'subscription', subject: member, streamer: creator2, route: 'site', auto_renew: true } });
+        assert.strictEqual(i.status, 201, i.text);
+        await erase(member, 6);
+        const calls = [];
+        let refuse = true;
+        const stripe = { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); if (refuse) throw new Error('Stripe 503'); } };
+        assert.strictEqual((await subs.stopErasedAtStripe(t.ctx, { stripe })).failed, 1, 'Stripe refuses the first time');
+        const eventId = `don-pc-late-${ulid()}`;
+        const delivered = await t.powerchat({ type: 'donation.completed', streamer: { id: 'pc1', username: 'openvibe' }, data: { eventId, amountUsdCents: i.json.intent.amount_cents, appExternalRef: i.json.intent.checkout_ref } });
+        assert.ok(delivered.status < 300, JSON.stringify(delivered.json));
+        await require('../server/providers').processPending(t.ctx, t.app.locals.adapters);
+        assert.strictEqual(Number(await t.db.value('SELECT COUNT(*)::int FROM transactions WHERE receipt_ref = $1 AND provider = $2', [`powerchat:${eventId}`, 'powerchat'])), 1, 'the PowerChat payment is booked as PowerChat');
+        const row = await subs.find(t.db, 'sub_erase_pc_late');
+        assert.ok(row.provider === 'stripe' && row.provider_ref === 'sub_STRIPE_PC_LATE' && !row.auto_renew && !row.cancel_at_period_end, `still Stripe's to cancel: ${JSON.stringify(row)}`);
+        refuse = false;
+        calls.length = 0;
+        const retry = await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.ok(calls.includes('sub_STRIPE_PC_LATE') && retry.canceled >= 1, `the retry cancels the card at Stripe: ${JSON.stringify({ calls, retry })}`);
+        assert.ok((await subs.find(t.db, 'sub_erase_pc_late')).cancel_at_period_end);
+        await t.assertReconciled('after a late PowerChat receipt for an erased Stripe pair');
+    });
+
+    // Review of 25dd0eb0, point 5: an account erased before migration 0029, whose alias had nothing renewing when the
+    // one-time check ran (a dormant alias), or whose paused Stripe subscription is resumed at boot before that check.
+    const eraseBefore0029 = async (main, alias, n) => {
+        await eraseWith(main, [alias.id], n);
+        // As the release before left it: the receipt names the account only (migration 0029: source 'receipt'), no alias.
+        await t.db.exec('DELETE FROM erased_subjects WHERE subject = $1', [alias.id]);
+        await t.db.exec('DELETE FROM erased_alias_checked WHERE subject = $1', [alias.id]);
+        await t.db.exec("UPDATE erased_subjects SET source = 'receipt' WHERE subject = $1", [main.id]);
+        t.network.publicProfiles.set(alias.id, tombstone(alias));
+    };
+    const undoBefore0029 = async (main, alias) => {
+        await t.db.exec("UPDATE erased_subjects SET source = 'erasure' WHERE subject = $1", [main.id]);
+        t.network.publicProfiles.delete(alias.id);
+    };
+
+    await check('a dormant alias of an account erased before migration 0029 is asked about before any charge: nobody pays it, it pays nothing', async () => {
+        const main = t.user(122);
+        const alias = t.user(123);
+        const fan4 = t.user(124);
+        const live = t.user(125);
+        for (const who of [alias, fan4]) await fund(t, who, 3000);
+        await eraseBefore0029(main, alias, 6);
+        try {
+            // The one-time check ran with nothing of the alias renewing: it never saw it.
+            await require('../server/ops/erased').backfillAliases(t.ctx);
+            assert.strictEqual(await t.db.value('SELECT COUNT(*)::int FROM erased_subjects WHERE subject = $1', [alias.id]), 0, 'the one-time check missed the dormant alias');
+            const credit = (await t.balances(fan4.id)).credit;
+            const aliasCredit = (await t.balances(alias.id)).credit;
+            t.network.state.down = true;
+            let r;
+            try { r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fan4, streamer: alias, source: 'credit' } }); }
+            finally { t.network.state.down = false; }
+            assert.strictEqual(r.status, 503, `Network down: nothing charged, never read as "not erased" (${r.text})`);
+            assert.strictEqual(r.json.code, 'billing.erased_aliases_unchecked');
+            r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fan4, streamer: alias, source: 'credit' } });
+            assert.strictEqual(r.status, 410, `a Vibes subscription to the erased alias: ${r.text}`);
+            assert.strictEqual(r.json.code, 'billing.account_erased');
+            assert.strictEqual(await t.db.value('SELECT source FROM erased_subjects WHERE subject = $1', [alias.id]), 'network', 'recorded as erased');
+            r = await t.call('POST', '/api/v1/memberships', { cap: ['billing.subscription.manage'], body: { subject: alias, plan: 'plus' } });
+            assert.strictEqual(r.status, 410, `the alias joins nothing: ${r.text}`);
+            assert.strictEqual((await t.balances(fan4.id)).credit, credit, "the fan's Vibes stay theirs");
+            assert.strictEqual((await t.balances(alias.id)).credit, aliasCredit, "the alias's Vibes are not charged");
+            // A live creator nobody checked yet: asked once, then the subscription goes through; the answer is kept.
+            const asked = t.network.resolveCalls.length;
+            r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fan4, streamer: live, source: 'credit' } });
+            assert.strictEqual(r.status, 201, r.text);
+            assert.ok(t.network.resolveCalls.length > asked, 'Network was asked');
+            const after = t.network.resolveCalls.length;
+            r = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: fan4, streamer: live, source: 'credit' } });
+            assert.strictEqual(r.status, 201, r.text);
+            assert.strictEqual(t.network.resolveCalls.length, after, 'asked once');
+        } finally { await undoBefore0029(main, alias); }
+        await t.assertReconciled('after charges naming a dormant alias');
+    });
+
+    await check("payments open again before the one-time check: an alias's paused Stripe subscription is cancelled at Stripe, never resumed", async () => {
+        const drain = require('../server/ops/payments-drain');
+        const main = t.user(126);
+        const alias = t.user(127);
+        const creator2 = t.user(128);
+        await stripeRow('sub_alias_paused', alias, creator2, 'sub_STRIPE_ALIAS_PAUSED', new Date(t.ctx.now() + 20 * 86400000).toISOString());
+        const did = { paused: [], resumed: [], canceled: [] };
+        const stripe = { enabled: true, async pauseRenewals(ref) { did.paused.push(ref); }, async resumeRenewals(ref) { did.resumed.push(ref); }, async cancelAtPeriodEnd(ref) { did.canceled.push(ref); } };
+        t.ctx.config.payments.open = false;
+        try {
+            await drain.reconcile(t.ctx, { stripe });
+            assert.ok(did.paused.includes('sub_STRIPE_ALIAS_PAUSED'), JSON.stringify(did));
+            await eraseBefore0029(main, alias, 7);
+            // Boot: the beat's one-time check has not run yet.
+            await t.db.exec('DELETE FROM erased_alias_backfill');
+        } finally { t.ctx.config.payments.open = true; }
+        try {
+            t.network.state.down = true;
+            try { await drain.reconcile(t.ctx, { stripe }); } finally { t.network.state.down = false; }
+            assert.ok(!did.resumed.includes('sub_STRIPE_ALIAS_PAUSED') && !did.canceled.includes('sub_STRIPE_ALIAS_PAUSED'), `Network down: the pause stays (${JSON.stringify(did)})`);
+            assert.strictEqual(await t.db.value("SELECT resumed_at FROM payments_pause_actions WHERE target_type = 'subscription' AND target_id = 'sub_alias_paused'"), null);
+            await drain.reconcile(t.ctx, { stripe });
+            assert.ok(did.canceled.includes('sub_STRIPE_ALIAS_PAUSED') && !did.resumed.includes('sub_STRIPE_ALIAS_PAUSED'), JSON.stringify(did));
+        } finally { await undoBefore0029(main, alias); }
+    });
+
+    // Review of 25dd0eb0, point 6: an order the person approved before their account was erased is never captured.
+    await check('an approved PayPal order is not captured after the erasure, nor when the erasure lands while PayPal signs in', async () => {
+        const intents = require('../server/ops/intents');
+        const { createPaypal } = require('../server/providers/paypal');
+        const { captureOrder } = require('../server/ops/payments-open');
+        const sent = [];
+        let during = null;
+        const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+        const paypal = createPaypal({ clientId: 'id', clientSecret: 's', webhookId: 'w', apiBase: 'http://paypal.fake' }, { fetchImpl: async (url, opts) => {
+            const at = `${(opts && opts.method) || 'GET'} ${String(url).replace('http://paypal.fake', '')}`;
+            sent.push(at);
+            if (/oauth2/.test(at)) { if (during) { const f = during; during = null; await f(); } return reply({ access_token: 'tok' }); }
+            if (/^POST .*\/capture$/.test(at)) return reply({ status: 'COMPLETED', purchase_units: [{ payments: { captures: [{ id: 'CAP1', status: 'COMPLETED', amount: { currency_code: 'USD', value: '10.00' } }] } }] });
+            return reply({ status: 'APPROVED', purchase_units: [{}] });
+        } });
+        const approved = async (who, n) => {
+            const i = await intents.create(t.ctx, { provider: 'paypal', kind: 'purchase', subject: who, bits: 1000 + n });
+            await intents.setProviderRef(t.ctx, i.id, `ORDER-ERASED-${n}`);
+            return await intents.find(t.db, i.id);
+        };
+        const erasedError = (e) => e.code === 'billing.account_erased' && /Nothing was charged/.test(e.detail);
+        const captured = () => sent.filter((l) => /\/capture$/.test(l));
+        // Control: a live buyer's approved order is captured.
+        const buyer = t.user(129);
+        assert.ok(await captureOrder(t.ctx, paypal, await approved(buyer, 1)));
+        assert.strictEqual(captured().length, 1, JSON.stringify(sent));
+        // Erased after approving: never captured.
+        const gone = t.user(130);
+        const order = await approved(gone, 2);
+        await erase(gone, 8);
+        sent.length = 0;
+        await assert.rejects(captureOrder(t.ctx, paypal, order), erasedError);
+        assert.deepStrictEqual(captured(), [], JSON.stringify(sent));
+        // Erased while PayPal signs Billing in, the last thing awaited before the capture: never captured.
+        const racing = t.user(131);
+        const order2 = await approved(racing, 3);
+        during = async () => { await erase(racing, 9); };
+        sent.length = 0;
+        await assert.rejects(captureOrder(t.ctx, paypal, order2), erasedError);
+        assert.deepStrictEqual(captured(), [], JSON.stringify(sent));
+        assert.strictEqual(during, null, 'the erasure landed during the sign-in');
+    });
+
     await check('the route is loopback only and signed', async () => {
         const unsigned = await fetch(`${t.base}/internal/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         assert.strictEqual(unsigned.status, 401);

@@ -25,3 +25,11 @@ CREATE TABLE erased_alias_backfill (
     found integer NOT NULL,
     done_at timestamptz NOT NULL DEFAULT now()
 );
+-- The subjects Network was asked about and answered are not erased (neither an account erased before this migration nor
+-- one merged into it): asked once each (server/ops/erased.js check), before a new charge, a capture or a resumed Stripe
+-- subscription names a subject the one-time check above never saw (a dormant alias). An erasure from then on records
+-- every alias itself, so the answer does not change; the row goes with the account when it is erased.
+CREATE TABLE erased_alias_checked (
+    subject text COLLATE "C" PRIMARY KEY,
+    checked_at timestamptz NOT NULL DEFAULT now()
+);

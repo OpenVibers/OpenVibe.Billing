@@ -87,12 +87,16 @@ async function activeEntitlements(db, subject, ms) {
  * A payment from Vibes when the member or the creator was erased is refused (410 billing.account_erased). A receipt for
  * one (an erased subject or a deletion receipt) is recorded and the period granted, but the
  * subscription never renews: a receipt that settles late (queued in a freeze, a provider's redelivery) carries the
- * checkout's auto_renew from before the erasure, and must not restart the monthly charges.
+ * checkout's auto_renew from before the erasure, and must not restart the monthly charges. Nor does it take a Stripe
+ * subscription Stripe was not yet told to cancel away from Stripe: the row stays Stripe's, so stopErasedAtStripe still
+ * cancels it there. A member or creator never checked against the erasures before migration 0029 is asked about first
+ * (ops/erased.js assertChecked: 503 while Network cannot answer, a receipt is then retried).
  */
 async function pay(ctx, input) {
     const { db, rates } = ctx;
     const { subscriber, streamer } = input;
     if (subscriber === streamer) fail(422, 'billing.self_dealing', 'you cannot subscribe to yourself');
+    await require('./erased').assertChecked(ctx, [subscriber, streamer]);
     return await money(db, async () => {
         const existingTxn = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(input.idempotencyKey);
         if (existingTxn) return await result(db, await getTxn(db, existingTxn.id), ctx, true);
@@ -182,13 +186,19 @@ async function pay(ctx, input) {
         });
 
         const nowIso = iso(ms);
+        // An erased pair's Stripe subscription that Stripe was not yet told to cancel (a refusal waiting for the next beat):
+        // a receipt from another provider (a late PowerChat delivery) leaves the row Stripe's, with its Stripe id, so the
+        // retry still finds it and cancels it at Stripe; the receipt itself is booked under its own provider above.
+        const keepStripe = gone && prior && prior.provider === 'stripe' && prior.provider_ref && !prior.cancel_at_period_end
+            && prior.status !== 'canceled' && provider !== 'stripe';
         const autoRenew = gone ? 0 : input.autoRenew != null ? (input.autoRenew ? 1 : 0) : (prior ? (prior.auto_renew ? 1 : 0) : (input.source === 'credit' ? 1 : 0));
         let sub;
         if (prior) {
             await db.prepare(`UPDATE subscriptions SET provider = ?, provider_ref = COALESCE(?, provider_ref), route = ?, status = 'active', auto_renew = ?,
                     cancel_at_period_end = 0, tier = ?, price_cents = ?, current_period_end = ?, grace_until = NULL, renewal_failed_at = NULL, renewal_attempts = 0,
                     updated_at = ? WHERE id = ?`)
-                .run(provider, r ? r.providerRef || null : null, route, autoRenew, tier, priceCents, iso(end), nowIso, prior.id);
+                .run(keepStripe ? 'stripe' : provider, keepStripe ? prior.provider_ref : (r ? r.providerRef || null : null), keepStripe ? prior.route : route,
+                    autoRenew, tier, priceCents, iso(end), nowIso, prior.id);
             sub = await find(db, prior.id);
         } else {
             const id = prefixedId('sub', ms);
@@ -369,7 +379,8 @@ async function sweep(ctx, { limit = 200 } = {}) {
             if (paid.replay) out.skipped++; else out.renewed.push(sub.id);
         } catch (e) {
             // Cancelled, erased or renewed since the list was read: nothing charged; the next sweep settles it as it is.
-            if (e.code === 'billing.renewal_stopped') { out.skipped++; continue; }
+            // Or a member or creator Network could not be asked about yet (ops/erased.js): nothing charged, tried next sweep.
+            if (e.code === 'billing.renewal_stopped' || e.code === 'billing.erased_aliases_unchecked') { out.skipped++; continue; }
             if (e.code !== 'billing.insufficient_funds') throw e;
             const graceUntil = sub.grace_until || iso(end + graceMs);
             if (graceMs > 0 && now < Date.parse(graceUntil)) {

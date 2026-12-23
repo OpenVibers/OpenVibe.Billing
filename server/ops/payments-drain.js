@@ -87,6 +87,17 @@ async function resume(ctx, adapters, { limit = 200 } = {}) {
         if (!stripe || !stripe.enabled) { out.skipped++; continue; }
         const sub = await subscriptions.find(ctx.db, row.target_id);
         // An erased member or creator (a deletion receipt) is never running: its renewals are never lifted, it is cancelled.
+        // One merged into an account erased before migration 0029 is asked about first (ops/erased.js), also when this runs
+        // shortly after boot, before the renewal beat's one-time check: Network unable to answer leaves the pause in place,
+        // tried again next time.
+        if (sub) {
+            try { await require('./erased').assertChecked(ctx, [sub.subscriber, sub.streamer]); } catch (e) {
+                out.failed++;
+                await ctx.db.prepare('UPDATE payments_pause_actions SET detail = ?, attempts = attempts + 1 WHERE target_type = ? AND target_id = ?')
+                    .run(`resume waits: ${String(e.detail || e.message).slice(0, 480)}`, row.target_type, row.target_id);
+                continue;
+            }
+        }
         const running = sub && (sub.status === 'active' || sub.status === 'past_due') && !sub.cancel_at_period_end
             && !await erased(ctx.db, [sub.subscriber, sub.streamer]);
         try {
