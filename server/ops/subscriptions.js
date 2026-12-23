@@ -371,4 +371,13 @@ async function list(db, { subscriber, streamer, status } = {}) {
     return (await db.prepare(`SELECT * FROM subscriptions ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 500`).all(...args)).map(parse);
 }
 
-module.exports = { pay, cancel, sweep, renewalKey, entitlement, activeEntitlements, revokeForTxn, setStatus, find, findPair, findByProviderRef, list, present, KIND };
+/**
+ * An erased account (server/account-data.js, inside the erase transaction): a subscription it pays from its Vibes never
+ * renews again; the sweep ends it at the period's end, as a cancel does. A Stripe subscription renews at Stripe, not here.
+ */
+async function stopForErasure(t, subjects, nowIso) {
+    return await t.exec(`UPDATE subscriptions SET cancel_at_period_end = 1, auto_renew = 0, updated_at = $2
+        WHERE subscriber = ANY($1::text[]) AND provider <> 'stripe' AND status IN ('active', 'past_due') AND (auto_renew <> 0 OR cancel_at_period_end = 0)`, [subjects.map(String), nowIso]);
+}
+
+module.exports = { pay, cancel, sweep, stopForErasure, renewalKey, entitlement, activeEntitlements, revokeForTxn, setStatus, find, findPair, findByProviderRef, list, present, KIND };

@@ -104,6 +104,31 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         await t.assertReconciled('after a deletion');
     });
 
+    await check('an erased member is never charged again: the membership and the Vibes subscription stop renewing', async () => {
+        const member = t.user(63);
+        const other = t.user(64);
+        await fund(t, member, 3000);
+        const join = await t.call('POST', '/api/v1/memberships', { cap: ['billing.subscription.manage'], body: { subject: member, plan: 'plus' } });
+        assert.strictEqual(join.status, 201, join.text);
+        const sub = await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: member, streamer: other, source: 'credit' } });
+        assert.strictEqual(sub.status, 201, sub.text);
+        const credit = (await t.balances(member.id)).credit;
+        const sent = async () => Number(await t.db.value("SELECT COUNT(*)::int FROM transactions WHERE from_subject = $1 AND type = 'subscription'", [member.id]));
+        const txns = await sent();
+        const del = envelope(`evt_${ulid()}`, 'network.account.deleted', { deletion_id: 'del_01JZ0000000000000000000DE2', subject: member.id, requested_at: new Date(Date.now() - 30 * 86400000).toISOString(), deleted_at: new Date().toISOString() });
+        assert.strictEqual(await accountData.apply(del, { send }), 'erased');
+        t.clock.offset += 31 * 86400000;
+        try {
+            await require('../server/ops/memberships').sweep(t.ctx);
+            await require('../server/ops/subscriptions').sweep(t.ctx);
+            assert.strictEqual((await t.balances(member.id)).credit, credit, 'nothing charged after the erasure');
+            assert.strictEqual(await sent(), txns, 'no renewal receipt');
+            assert.strictEqual((await t.db.prepare('SELECT status FROM memberships WHERE subject = ?').get(member.id)).status, 'expired');
+            assert.notStrictEqual((await t.db.prepare('SELECT status FROM subscriptions WHERE subscriber = ?').get(member.id)).status, 'active');
+        } finally { t.clock.offset -= 31 * 86400000; }
+        await t.assertReconciled('after an erased member\'s period ends');
+    });
+
     await check('the route is loopback only and signed', async () => {
         const unsigned = await fetch(`${t.base}/internal/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         assert.strictEqual(unsigned.status, 401);

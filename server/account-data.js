@@ -80,8 +80,12 @@ function create({ db, log = console } = {}) {
         extraErase: async (t, subjects, counts) => {
             // A promotion's list audience names people: an erased account leaves every list (ops/promotions.js).
             counts.add(counts.erased, 'promotion_audiences', await require('./ops/promotions').forget(t, subjects));
-            // An erased account is never charged again: its restream places stop renewing (the rows stay, money records).
-            await require('./ops/restream-places').stopForErasure(t, subjects, new Date().toISOString());
+            // An erased account is never charged again: its membership, the subscriptions it pays from Vibes and its
+            // restream places stop renewing (the rows stay, money records; paid periods run to their end).
+            const at = new Date().toISOString();
+            await require('./ops/memberships').stopForErasure(t, subjects, at);
+            await require('./ops/subscriptions').stopForErasure(t, subjects, at);
+            await require('./ops/restream-places').stopForErasure(t, subjects, at);
             for (const subject of subjects) {
                 counts.add(counts.retained, 'accounts', Number(await t.value('SELECT COUNT(*)::int FROM accounts WHERE owner_subject IN ($1, $2)', [subject, `user:${subject}`])) || 0);
             }

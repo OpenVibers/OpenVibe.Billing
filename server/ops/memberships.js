@@ -184,4 +184,13 @@ async function sweep(ctx, { limit = 200 } = {}) {
     return out;
 }
 
-module.exports = { join, cancel, sweep, of, present, priceFor, priceCentsFor, itemPriceFor, PLANS, PERIOD_DAYS, KIND };
+/**
+ * An erased account (server/account-data.js, inside the erase transaction): its membership never renews again, so its
+ * Vibes are never charged; the row and the receipts stay as money records. The paid period runs to its end.
+ */
+async function stopForErasure(t, subjects, nowIso) {
+    return await t.exec(`UPDATE memberships SET status = 'cancelled', auto_renew = false, cancelled_at = COALESCE(cancelled_at, $2), updated_at = $2
+        WHERE subject = ANY($1::text[]) AND (status = 'active' OR (status = 'cancelled' AND auto_renew))`, [subjects.map(String), nowIso]);
+}
+
+module.exports = { join, cancel, sweep, stopForErasure, of, present, priceFor, priceCentsFor, itemPriceFor, PLANS, PERIOD_DAYS, KIND };
