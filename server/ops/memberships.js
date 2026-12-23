@@ -11,7 +11,7 @@
  *   of(db, subject, nowMs)            the person's membership now, or null
  */
 const { post, requireFunds, money, prefixedId } = require('../ledger');
-const { A, BITS, entry, fail } = require('./common');
+const { A, BITS, entry, fail, erased } = require('./common');
 const priceBook = require('./price-book');
 const promotions = require('./promotions');
 
@@ -168,10 +168,11 @@ async function sweep(ctx, { limit = 200 } = {}) {
                 await money(db, async () => {
                     stale = false;
                     // Decided on the row as it is now, not on the list read above: a cancel or an erasure (server/account-data.js)
-                    // that landed since is never charged, and a period renewed meanwhile is not renewed twice.
+                    // that landed since is never charged, and a period renewed meanwhile is not renewed twice. An account erased
+                    // before the erasure stopped memberships (its row still renews) is known by its deletion receipt.
                     const cur = await db.prepare('SELECT status, auto_renew, period_end FROM memberships WHERE id = ?').get(m.id);
                     if (!cur || cur.period_end !== m.period_end || !(cur.status === 'active' || cur.status === 'cancelled')) { stale = true; return; }
-                    if (cur.status !== 'active' || !cur.auto_renew) fail(409, 'billing.renewal_stopped', 'the membership no longer renews');
+                    if (cur.status !== 'active' || !cur.auto_renew || await erased(db, [m.subject])) fail(409, 'billing.renewal_stopped', 'the membership no longer renews');
                     const start = Date.parse(m.period_end);
                     const { txn, priceCents, end } = await charge(ctx, { subject: m.subject, plan: m.plan, idempotencyKey: `membership-renew:${m.id}:${m.period_end}`, actor: { principal: 'billing:sweep' }, start, renewal: true });
                     await db.prepare('UPDATE memberships SET period_end = ?, price_cents = ?, last_txn = ?, updated_at = ? WHERE id = ?').run(iso(end), priceCents, txn.id, iso(now), m.id);

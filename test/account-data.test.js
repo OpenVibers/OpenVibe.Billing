@@ -244,6 +244,151 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         assert.deepStrictEqual(await subs.stopErasedAtStripe(t.ctx, { stripe: { enabled: false } }), { canceled: 0, failed: 0, skipped: 0 });
     });
 
+    const erase = async (who, n) => {
+        const del = envelope(`evt_${ulid()}`, 'network.account.deleted', { deletion_id: `del_01JZ${'0'.repeat(18)}ZZZ${n}`, subject: who.id, requested_at: new Date(Date.now() - 30 * 86400000).toISOString(), deleted_at: new Date().toISOString() });
+        assert.strictEqual(await accountData.apply(del, { send }), 'erased');
+        return del;
+    };
+    const quiet = { log: { log() {} } };
+    const freeze = async (on) => {
+        const r = await t.call('POST', '/api/v1/admin/freeze', { cap: ['billing.ledger.admin'], key: null, body: { on, reason: 'test' } });
+        assert.strictEqual(r.status, 200, r.text);
+        return r.json;
+    };
+
+    // An account erased by the release before this one: its deletion receipt is there, but its membership, its Vibes
+    // subscription and its restream places still renew (that release never stopped them), and the receipt stops any replay.
+    await check('an account erased before the release that stops renewals is never charged either', async () => {
+        const { renewalBeat } = require('../server/renewal-beat');
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(74);
+        const other = t.user(75);
+        await fund(t, member, 3000);
+        assert.strictEqual((await t.call('POST', '/api/v1/memberships', { cap: ['billing.subscription.manage'], body: { subject: member, plan: 'plus' } })).status, 201);
+        assert.strictEqual((await t.call('POST', '/api/v1/subscriptions', { cap: ['billing.subscription.manage'], body: { subscriber: member, streamer: other, source: 'credit' } })).status, 201);
+        await require('../server/ops/price-book').add(t.db, { item: 'restream.places', kind: 'unit_price_nano', unit: 'month', value: '5000000000', note: 'test price' }, 'owner', t.ctx.now() - 1000);
+        const at = new Date(t.ctx.now()).toISOString();
+        await t.db.prepare(`INSERT INTO restream_place_plans (id, subject, places, status, auto_renew, period_start, period_end, price_cents, created_at, updated_at)
+            VALUES ('rsp_erased_before', ?, 10, 'active', true, ?, ?, 500, ?, ?)`).run(member.id, at, new Date(t.ctx.now() + 31 * 86400000 - 3600000).toISOString(), at, at);
+        const del = await erase(member, 1);
+        // What the release before left: the rows as they were, renewing.
+        await t.db.exec("UPDATE memberships SET status = 'active', auto_renew = true, cancelled_at = NULL WHERE subject = $1", [member.id]);
+        await t.db.exec('UPDATE subscriptions SET auto_renew = 1, cancel_at_period_end = 0 WHERE subscriber = $1', [member.id]);
+        await t.db.exec("UPDATE restream_place_plans SET status = 'active', auto_renew = true, cancelled_at = NULL WHERE subject = $1", [member.id]);
+        assert.notStrictEqual(await accountData.apply(del, { send }), 'erased', 'the receipt stops a replay of the erasure');
+        const credit = (await t.balances(member.id)).credit;
+        // Charges only (an ended membership's AI credit lapses in a transaction that moves no Vibes).
+        const sent = async () => Number(await t.db.value("SELECT COUNT(*)::int FROM transactions WHERE from_subject = $1 AND type = 'subscription'", [member.id]));
+        const txns = await sent();
+        t.config.restreamPlaces.enabled = true;
+        t.clock.offset += 31 * 86400000;
+        try {
+            const row = await subs.findPair(t.db, member.id, other.id);
+            await assert.rejects(subs.pay(t.ctx, { subscriber: member.id, streamer: other.id, source: 'credit', priceCents: row.price_cents, autoRenew: true, renewal: true,
+                idempotencyKey: await subs.renewalKey(t.db, row), renewalOf: { id: row.id, periodEnd: row.current_period_end }, actor: { principal: 'svc:billing', job: 'renewal-sweep' } }),
+            (e) => e.code === 'billing.renewal_stopped', 'a renewal decided in its transaction refuses an erased account');
+            const out = await renewalBeat(t.ctx, {}, quiet);
+            assert.deepStrictEqual([out.memberships.renewed, out.restreamPlaces.renewed], [[], []], JSON.stringify(out));
+            assert.ok(!out.subscriptions.renewed.includes(row.id), JSON.stringify(out.subscriptions));
+            assert.strictEqual((await t.balances(member.id)).credit, credit, 'nothing charged');
+            assert.strictEqual(await sent(), txns, 'no renewal receipt');
+            assert.strictEqual((await t.db.prepare('SELECT status FROM memberships WHERE subject = ?').get(member.id)).status, 'expired');
+            assert.strictEqual((await subs.find(t.db, row.id)).status, 'canceled');
+            assert.strictEqual((await t.db.prepare('SELECT status FROM restream_place_plans WHERE subject = ?').get(member.id)).status, 'expired');
+        } finally { t.clock.offset -= 31 * 86400000; t.config.restreamPlaces.enabled = false; }
+        await t.assertReconciled('after an account erased before this release');
+    });
+
+    // A PowerChat receipt queued in a freeze settles after the deletion with the checkout's auto_renew: recorded, never renewing.
+    for (const [n, who] of [[2, 'member'], [3, 'creator']]) {
+        await check(`a late PowerChat receipt for an erased ${who} is recorded but never renews`, async () => {
+            const fan = t.user(74 + 2 * n);
+            const creator2 = t.user(75 + 2 * n);
+            await fund(t, fan, 3000);
+            const i = await t.call('POST', '/api/v1/intents', { cap: ['billing.intent.create'], body: { provider: 'powerchat', kind: 'subscription', subject: fan, streamer: creator2, route: 'site', auto_renew: true } });
+            assert.strictEqual(i.status, 201, i.text);
+            const eventId = `don-late-${n}-${ulid()}`;
+            await freeze(true);
+            let unfrozen = false;
+            try {
+                const queued = await t.powerchat({ type: 'donation.completed', streamer: { id: 'pc1', username: 'openvibe' }, data: { eventId, amountUsdCents: i.json.intent.amount_cents, appExternalRef: i.json.intent.checkout_ref } });
+                assert.strictEqual(queued.status, 202, JSON.stringify(queued.json));
+                await erase(who === 'member' ? fan : creator2, n);
+                unfrozen = true;
+                assert.ok((await freeze(false)).processed_after_unfreeze.processed >= 1);
+            } finally { if (!unfrozen) await freeze(false); }
+            assert.strictEqual(Number(await t.db.value('SELECT COUNT(*)::int FROM transactions WHERE receipt_ref = $1', [`powerchat:${eventId}`])), 1, 'the payment is recorded');
+            const row = await t.db.prepare('SELECT status, auto_renew FROM subscriptions WHERE subscriber = ? AND streamer = ?').get(fan.id, creator2.id);
+            assert.ok(row.status === 'active' && !Number(row.auto_renew), `the period is granted, never renewed: ${JSON.stringify(row)}`);
+            const credit = (await t.balances(fan.id)).credit;
+            t.clock.offset += 31 * 86400000;
+            try {
+                await require('../server/ops/subscriptions').sweep(t.ctx);
+                assert.strictEqual((await t.balances(fan.id)).credit, credit, 'no monthly Vibes charge');
+                assert.notStrictEqual((await t.db.prepare('SELECT status FROM subscriptions WHERE subscriber = ? AND streamer = ?').get(fan.id, creator2.id)).status, 'active');
+            } finally { t.clock.offset -= 31 * 86400000; }
+            await t.assertReconciled(`after a late receipt for an erased ${who}`);
+        });
+    }
+
+    await check('Stripe: cancelled while frozen too, and a row the sweep expired after a refusal is still cancelled at Stripe', async () => {
+        const { renewalBeat } = require('../server/renewal-beat');
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(84);
+        const creator2 = t.user(85);
+        const at = new Date(t.ctx.now()).toISOString();
+        await t.db.prepare(`INSERT INTO subscriptions (id, subscriber, streamer, tier, provider, provider_ref, status, auto_renew, cancel_at_period_end, price_cents, current_period_end, created_at, updated_at)
+            VALUES ('sub_erase_stripe_late', ?, ?, 1, 'stripe', 'sub_STRIPE_LATE', 'active', 1, 0, 499, ?, ?, ?)`).run(member.id, creator2.id, new Date(t.ctx.now() + 86400000).toISOString(), at, at);
+        await erase(member, 4);
+        const calls = [];
+        const refusing = { stripe: { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); throw new Error('Stripe 503'); } } };
+        await freeze(true);
+        try {
+            const frozen = await renewalBeat(t.ctx, refusing, quiet);
+            assert.strictEqual(frozen.frozen, true);
+            assert.ok(calls.includes('sub_STRIPE_LATE'), `Stripe is asked while frozen: ${JSON.stringify(calls)}`);
+        } finally { await freeze(false); }
+        const graceDays = t.ctx.rates.stripeGraceDays;
+        t.clock.offset += (2 + graceDays) * 86400000;
+        try {
+            await renewalBeat(t.ctx, refusing, quiet);
+            assert.strictEqual((await subs.find(t.db, 'sub_erase_stripe_late')).status, 'expired', 'the sweep ended it here, Stripe still has it');
+            calls.length = 0;
+            const ok = { stripe: { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); } } };
+            const out = await renewalBeat(t.ctx, ok, quiet);
+            assert.ok(calls.includes('sub_STRIPE_LATE') && out.stripe.canceled >= 1, `the retry still cancels it at Stripe: ${JSON.stringify({ calls, out: out.stripe })}`);
+            const s = await subs.find(t.db, 'sub_erase_stripe_late');
+            assert.ok(s.cancel_at_period_end && !s.auto_renew, JSON.stringify(s));
+            calls.length = 0;
+            await renewalBeat(t.ctx, ok, quiet);
+            assert.ok(!calls.includes('sub_STRIPE_LATE'), 'cancelled once');
+        } finally { t.clock.offset -= (2 + graceDays) * 86400000; }
+    });
+
+    await check("payments open again: an erased account's paused Stripe subscription is cancelled at Stripe, never resumed", async () => {
+        const drain = require('../server/ops/payments-drain');
+        const member = t.user(86);
+        const creator2 = t.user(87);
+        const kept = t.user(88);
+        const at = new Date(t.ctx.now()).toISOString();
+        const end = new Date(t.ctx.now() + 20 * 86400000).toISOString();
+        for (const [id, subscriber, ref] of [['sub_erase_stripe_paused', member, 'sub_STRIPE_PAUSED'], ['sub_kept_stripe_paused', kept, 'sub_STRIPE_KEPT_PAUSED']]) {
+            await t.db.prepare(`INSERT INTO subscriptions (id, subscriber, streamer, tier, provider, provider_ref, status, auto_renew, cancel_at_period_end, price_cents, current_period_end, created_at, updated_at)
+                VALUES (?, ?, ?, 1, 'stripe', ?, 'active', 1, 0, 499, ?, ?, ?)`).run(id, subscriber.id, creator2.id, ref, end, at, at);
+        }
+        const did = { paused: [], resumed: [], canceled: [] };
+        const stripe = { enabled: true, async pauseRenewals(ref) { did.paused.push(ref); }, async resumeRenewals(ref) { did.resumed.push(ref); }, async cancelAtPeriodEnd(ref) { did.canceled.push(ref); } };
+        t.ctx.config.payments.open = false;
+        try {
+            await drain.reconcile(t.ctx, { stripe });
+            assert.ok(did.paused.includes('sub_STRIPE_PAUSED'), JSON.stringify(did));
+            await erase(member, 5);
+        } finally { t.ctx.config.payments.open = true; }
+        await drain.reconcile(t.ctx, { stripe });
+        assert.ok(did.canceled.includes('sub_STRIPE_PAUSED') && !did.resumed.includes('sub_STRIPE_PAUSED'), JSON.stringify(did));
+        assert.ok(did.resumed.includes('sub_STRIPE_KEPT_PAUSED') && !did.canceled.includes('sub_STRIPE_KEPT_PAUSED'), `nobody erased: resumed (${JSON.stringify(did)})`);
+    });
+
     await check('the route is loopback only and signed', async () => {
         const unsigned = await fetch(`${t.base}/internal/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         assert.strictEqual(unsigned.status, 401);

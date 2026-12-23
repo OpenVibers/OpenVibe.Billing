@@ -23,7 +23,7 @@
  */
 const { post, getTxn, requireFunds, iso, prefixedId, money } = require('../ledger');
 const { enqueue } = require('../outbox');
-const { A, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, positiveInt } = require('./common');
+const { A, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, positiveInt, erased } = require('./common');
 const { summary } = require('./purchases');
 const intents = require('./intents');
 const tiers = require('./tiers');
@@ -84,6 +84,9 @@ async function activeEntitlements(db, subject, ms) {
  *   receipt?: { provider, receiptRef, paidCents, feeCents, route, providerRef, test, periodEnd },
  *   intentId?, idempotencyKey, actor, sourceEventId, renewal?, renewalOf?: { id, periodEnd } (the sweep's row; 409
  *   billing.renewal_stopped unless it still renews that period) }
+ * When the member or the creator was erased (a deletion receipt), the payment is recorded and the period granted, but the
+ * subscription never renews: a receipt that settles late (queued in a freeze, a provider's redelivery) carries the
+ * checkout's auto_renew from before the erasure, and must not restart the monthly charges.
  */
 async function pay(ctx, input) {
     const { db, rates } = ctx;
@@ -104,8 +107,9 @@ async function pay(ctx, input) {
         // A sweep's renewal (renewalOf: the row it read) is decided on the row as it is now: a cancel or an erasure
         // (server/account-data.js) that landed since is never charged, and its stop is never undone by this renewal.
         const of = input.renewalOf;
-        if (of && !(prior && prior.id === of.id && prior.current_period_end === of.periodEnd && (prior.status === 'active' || prior.status === 'past_due')
-            && prior.auto_renew && !prior.cancel_at_period_end)) fail(409, 'billing.renewal_stopped', 'this subscription no longer renews');
+        const gone = await erased(db, [subscriber, streamer]);
+        if (of && (gone || !(prior && prior.id === of.id && prior.current_period_end === of.periodEnd && (prior.status === 'active' || prior.status === 'past_due')
+            && prior.auto_renew && !prior.cancel_at_period_end))) fail(409, 'billing.renewal_stopped', 'this subscription no longer renews');
         // The tier (ops/tiers.js): the caller's, else the checkout's (a provider settlement), else the running one's.
         const meta0 = (intent && intent.metadata) || {};
         const tier = input.tier != null ? tiers.tierOf(rates, input.tier) : Number(meta0.tier || (prior && prior.tier) || 1);
@@ -174,7 +178,7 @@ async function pay(ctx, input) {
         });
 
         const nowIso = iso(ms);
-        const autoRenew = input.autoRenew != null ? (input.autoRenew ? 1 : 0) : (prior ? (prior.auto_renew ? 1 : 0) : (input.source === 'credit' ? 1 : 0));
+        const autoRenew = gone ? 0 : input.autoRenew != null ? (input.autoRenew ? 1 : 0) : (prior ? (prior.auto_renew ? 1 : 0) : (input.source === 'credit' ? 1 : 0));
         let sub;
         if (prior) {
             await db.prepare(`UPDATE subscriptions SET provider = ?, provider_ref = COALESCE(?, provider_ref), route = ?, status = 'active', auto_renew = ?,
@@ -319,7 +323,8 @@ async function revokeForTxn(ctx, txnId, reason) {
 /**
  * Renewal sweep (hourly job). For every active or past_due subscription whose period ended:
  *   - Stripe: Stripe renews itself (invoice.paid); expire only after the grace window;
- *   - cancel-at-period-end / no auto-renew: end it;
+ *   - cancel-at-period-end / no auto-renew / the member or the creator erased (a deletion receipt, also one recorded
+ *     before the erasure stopped subscriptions): end it;
  *   - past_due past grace_until: end it (grace_ended);
  *   - otherwise renew from the subscriber's credit (deterministic key per period, renewalKey), or,
  *     when the credit does not cover the price, past_due until the period end + the renewal grace
@@ -342,6 +347,9 @@ async function sweep(ctx, { limit = 200 } = {}) {
         if (sub.cancel_at_period_end || !sub.auto_renew) {
             const st = sub.cancel_at_period_end ? 'canceled' : 'expired';
             await setStatus(ctx, sub.id, st, st); (st === 'canceled' ? out.canceled : out.expired).push(sub.id); continue;
+        }
+        if (await erased(db, [sub.subscriber, sub.streamer])) {
+            await setStatus(ctx, sub.id, 'canceled', 'account_erased', { periodEnd: sub.current_period_end }); out.canceled.push(sub.id); continue;
         }
         const ended = { periodEnd: sub.current_period_end, extra: { renewal_period_end: sub.current_period_end } };
         if (sub.status === 'past_due' && (!sub.grace_until || now >= Date.parse(sub.grace_until))) {
@@ -391,16 +399,18 @@ async function stopForErasure(t, subjects, nowIso) {
 }
 
 /**
- * Stripe charges the card on its own, so the erase transaction cannot stop it: on the sweep's beat, every running Stripe
- * subscription of an erased account (account_data_events), as the member or to the creator, is cancelled at Stripe at
- * its period's end, then here, as cancel() does. A refusal changes nothing and is tried again on the next beat; with the
- * Stripe adapter off they wait until it is on. A payment Stripe had already started renews the row, and the next beat
- * cancels it again.
+ * Stripe charges the card on its own, so the erase transaction cannot stop it: on the sweep's beat (frozen or not,
+ * server/renewal-beat.js), every Stripe subscription of an erased account (account_data_events), as the member or to the
+ * creator, that Stripe was not yet told to cancel is cancelled at Stripe at its period's end, then here, as cancel()
+ * does. That includes a row the sweep expired here (stripe_not_renewed) while a refusal waited: Stripe still has it and
+ * may still charge; only one Stripe itself ended (customer.subscription.deleted: 'canceled') is left alone. A refusal
+ * changes nothing and is tried again on the next beat; with the Stripe adapter off they wait until it is on. A payment
+ * Stripe had already started renews the row, and the next beat cancels it again.
  */
 async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
     const { db } = ctx;
     const out = { canceled: 0, failed: 0, skipped: 0 };
-    const rows = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider = 'stripe' AND s.status IN ('active', 'past_due')
+    const rows = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider = 'stripe' AND s.status IN ('active', 'past_due', 'expired')
         AND s.provider_ref IS NOT NULL AND s.cancel_at_period_end = 0
         AND EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer))
         ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
