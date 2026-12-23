@@ -10,7 +10,7 @@
  *                      settlement (subscriptions.pay with intentId) grants that tier.
  */
 const { prefixedId, iso } = require('../ledger');
-const { fail, positiveInt, userSubject } = require('./common');
+const { fail, positiveInt, userSubject, erased } = require('./common');
 const { NANO_PER_CENT } = require('./credits');
 const tiers = require('./tiers');
 const { assertPaymentsOpen } = require('./payments-open');
@@ -105,6 +105,11 @@ async function create(ctx, input) {
     } else {
         fail(422, 'billing.invalid_input', "kind must be 'purchase' or 'subscription'");
     }
+    // An erased account (or one merged into it) starts no checkout, nor a subscription to an erased creator: a token
+    // still valid after the erasure, or a trusted service, would otherwise have its card charged. One merged into an account
+    // erased before migration 0029 is asked about first (ops/erased.js).
+    await require('./erased').assertChecked(ctx, [subject, row.streamer_subject]);
+    if (await erased(db, [subject, row.streamer_subject])) fail(410, 'billing.account_erased', 'the account or the creator was deleted');
     row.metadata = { rates: rates.snapshot({ price_tiers: kind === 'purchase' ? rates.priceTiers : undefined, sub_share_pct: rates.subSharePct, site_route_fee_pct: rates.siteRouteFeePct }) };
     if (kind === 'purchase' && row.fee_cents) row.metadata.processing_fee_cents = row.fee_cents;
     if (row.receiving_account) row.metadata.receiving_account = row.receiving_account;
@@ -124,6 +129,10 @@ async function create(ctx, input) {
  */
 async function createCreditsTopup(ctx, { provider, subject, projectId, amountCents, feeCents, feeBps }) {
     assertPaymentsOpen(ctx);
+    // An erased account (or one merged into it) starts no top-up either, as create() refuses its checkouts: a token still
+    // valid after the erasure would otherwise have a card charged (/api/me/credits/topups and the wallet's /wallet/topups).
+    await require('./erased').assertChecked(ctx, [subject]);
+    if (await erased(ctx.db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
     const ms = ctx.now();
     const nowIso = iso(ms);
     const id = prefixedId('pi', ms);

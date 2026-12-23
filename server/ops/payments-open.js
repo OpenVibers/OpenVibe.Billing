@@ -67,18 +67,35 @@ async function openHostedCheckout(ctx, adapter, intent, opts) {
  * capture; ask the provider (read only) whether an earlier request already did. Captured and confirmed: the plan books
  * it (money taken is always booked). Captured but not confirmed: 409 billing.payment_pending. Not captured: the
  * closed refusal, which may then truly say nothing was charged. A provider that cannot be asked: 502, not confirmed.
+ * The payer or the creator erased (or merged into an erased account, ops/erased.js): never captured either, decided
+ * before the capture and again right before its request; answered as closed is, with 410 billing.account_erased.
  */
 async function captureOrder(ctx, adapter, intent) {
+    const parties = [intent.subject, intent.streamer_subject];
+    const isErased = async () => {
+        await require('./erased').assertChecked(ctx, parties);
+        return await require('./common').erased(ctx.db, parties);
+    };
+    let gone = false;
     if (paymentsOpen(ctx)) {
-        try { return await adapter.capture(ctx, intent, { admit: () => assertPaymentsOpen(ctx) }); }
-        catch (e) { if (e.code !== 'billing.payments_closed') throw e; }   // closed on the way: answered as closed, below
+        gone = await isErased();
+        if (!gone) {
+            const stillAllowed = async () => { if (await isErased()) { gone = true; fail(410, 'billing.account_erased', 'the account was deleted'); } };
+            try { return await adapter.capture(ctx, intent, { stillAllowed, admit: () => assertPaymentsOpen(ctx) }); }
+            catch (e) { if (e.code !== 'billing.payments_closed' && e.code !== 'billing.account_erased') throw e; }   // closed or erased on the way: below
+        }
     }
-    if (typeof adapter.lookup !== 'function') refuseUnconfirmed(ctx, intent);
+    const refuseErased = (words) => fail(410, 'billing.account_erased', words, { intent: { id: intent.id, status: intent.status } });
+    if (typeof adapter.lookup !== 'function') {
+        if (gone) refuseErased('The account was deleted, so this order is not captured.');
+        refuseUnconfirmed(ctx, intent);
+    }
     let state;
     try { state = await adapter.lookup(ctx, intent); }
     catch (e) { fail(502, 'billing.provider_error', `${adapter.name}: the payment could not be confirmed: ${e.message}`); }
     if (state.captured && state.plan) return state.plan;
     if (state.captured) fail(409, 'billing.payment_pending', 'Your payment is not confirmed yet. Do not start another payment.');
+    if (gone) refuseErased('The account was deleted, so this order is not captured. Nothing was charged.');
     assertPaymentsOpen(ctx);
     return null;
 }

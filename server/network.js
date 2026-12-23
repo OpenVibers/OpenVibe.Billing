@@ -6,7 +6,8 @@
  *   keys      the Network's RS256 signing keys: openvibe-sdk/auth createNetworkKeys (OV_NETWORK_PUBLIC_KEY pinned,
  *             else the JWKS, retried every 30 s until it loads, refreshed every 15 minutes, a rotation followed on
  *             an unknown kid) — verifies service tokens and the console's sign-in
- *   identity  Live user ids → canonical subjects, and subject ids → their public names, via
+ *   identity  Live user ids → canonical subjects, subject ids → their public names or the account they were merged
+ *             into (survivors), via
  *             POST /internal/identity/resolve-batch with a client-credentials token
  *             (audience openvibe.network, capability identity.subject.resolve)
  *   projects  the projects a person administers (GET /internal/projects?subject=usr_…, capability
@@ -82,6 +83,31 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
         return out;
     }
 
+    /**
+     * Subject ids → Map(subject id → { subject_id, deleted, erased } | null): the account each one is now. Network
+     * resolves a subject id to itself (subject_id = the id asked), never to the account it was merged into; deleted is
+     * true for a tombstone and for an account merged into another alike. erased tells them apart: Network's erasure
+     * renames every account it erases, the account and each one merged into it, to deleted-<last 12 of its subject>
+     * (OpenVibe.Network server/identity/account-data.js); an account merged into a live one keeps its name. A subject_id
+     * that differs is still read as merged into that one. Used once to find the aliases of accounts erased before Billing
+     * recorded them (ops/erased.js).
+     */
+    async function survivors(subjectIds) {
+        const out = new Map();
+        const list = [...new Set(subjectIds.map(String))];
+        for (let i = 0; i < list.length; i += BATCH) {
+            const chunk = list.slice(i, i + BATCH);
+            const results = await post({ subject_ids: chunk });
+            for (const k of chunk) {
+                const p = results[k];
+                const ok = p && p.subject && p.subject.type === 'user' && typeof p.subject.id === 'string';
+                out.set(k, ok ? { subject_id: p.subject.id, deleted: p.deleted === true,
+                    erased: p.deleted === true && p.subject.id === k && p.username === `deleted-${k.slice(-12).toLowerCase()}` } : null);
+            }
+        }
+        return out;
+    }
+
     /** Live user ids → Map(String(id) → subject id | null). */
     async function resolveLiveUsers(liveIds) {
         const out = new Map();
@@ -96,7 +122,7 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
         }
         return out;
     }
-    return { resolveLiveUsers, profiles };
+    return { resolveLiveUsers, profiles, survivors };
 }
 
 /**

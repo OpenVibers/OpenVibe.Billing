@@ -11,13 +11,14 @@
  * OpenVibe.Events when EVENTS_URL is set. Usage rating (ops/rating.js) runs only when
  * BILLING_RATING_INTERVAL_MS is set (default 0 = off). While the economy is frozen only the relay and the
  * reconciliation (it only reads the books) run, and, with payments closed, the drain that withdraws open checkouts and
- * pauses Stripe's renewals (ops/payments-drain.js; it moves no money).
+ * pauses Stripe's renewals (ops/payments-drain.js; it moves no money), and the cancelling at Stripe of an erased account's
+ * Stripe subscriptions (server/renewal-beat.js; Stripe charges whatever the freeze, and it moves no money either).
  */
 const { startSubscriptions } = require('openvibe-sdk/account-data');
 const { loadConfig } = require('./config');
 const { createApp } = require('./app');
 const providers = require('./providers');
-const subscriptions = require('./ops/subscriptions');
+const { renewalBeat } = require('./renewal-beat');
 const rating = require('./ops/rating');
 const inference = require('./ops/credits');
 const vibesWebhooks = require('./ops/vibes-webhooks');
@@ -37,17 +38,8 @@ const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk
     if (config.jobs.enabled) {
         const every = (ms, fn) => { const t = setInterval(() => { Promise.resolve().then(fn).catch((e) => console.warn('[Billing] job:', e.message)); }, ms); t.unref(); timers.push(t); };
         every(config.jobs.webhookRetryMs, async () => await providers.processPending(ctx, adapters));
-        every(config.jobs.sweepIntervalMs, async () => {
-            if (await isFrozen(ctx.db)) return;
-            const out = await subscriptions.sweep(ctx);
-            if (out.renewed.length || out.expired.length || out.canceled.length || out.past_due.length) console.log(`[Billing] subscription sweep: ${out.renewed.length} renewed, ${out.past_due.length} past due, ${out.expired.length} expired, ${out.canceled.length} canceled`);
-            // Memberships renew from Vibes on the same beat (ops/memberships.js).
-            const m = await require('./ops/memberships').sweep(ctx);
-            if (m.renewed.length || m.expired.length) console.log(`[Billing] membership sweep: ${m.renewed.length} renewed, ${m.expired.length} ended`);
-            // More restream places renew on the same beat, only while the product is on (ops/restream-places.js).
-            const rp = await require('./ops/restream-places').sweep(ctx);
-            if (rp.renewed.length || rp.expired.length || rp.retry.length || rp.failed.length) console.log(`[Billing] restream places sweep: ${rp.renewed.length} renewed, ${rp.expired.length} ended, ${rp.retry.length} waiting for Vibes, ${rp.failed.length} left for the next sweep`);
-        });
+        // Renewals, and an erased account's Stripe subscriptions cancelled there (frozen too: server/renewal-beat.js).
+        every(config.jobs.sweepIntervalMs, async () => await renewalBeat(ctx, adapters));
         // Payments closed reaches the providers (ops/payments-drain.js): open checkouts withdrawn and Stripe's renewals
         // paused, on the sweep's beat and once shortly after boot. It writes no money, so the freeze does not stop the
         // drain; lifting the pauses (payments open again) waits for the freeze to end.
