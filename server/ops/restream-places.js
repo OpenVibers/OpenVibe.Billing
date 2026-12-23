@@ -136,6 +136,8 @@ async function join(ctx, { subject, offer, idempotencyKey, actor, site = null })
             return { plan: soldPlan(m), txn: prior, replay: true };
         }
         if (!settings(ctx).enabled) fail(503, 'billing.plan_unavailable', 'more restream places are not offered yet');
+        // An erased account (or one merged into it) never buys again (ops/memberships.js join says why).
+        if (await erased(db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
         const now = ctx.now();
         const { open, running, price, offer: current } = await offerFor(ctx, subject, site);
         if (!sameOffer(current, approved)) fail(409, 'billing.offer_changed', 'the price or the places changed since the person saw them: quote again and ask them', { offer: current });

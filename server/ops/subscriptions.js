@@ -84,7 +84,8 @@ async function activeEntitlements(db, subject, ms) {
  *   receipt?: { provider, receiptRef, paidCents, feeCents, route, providerRef, test, periodEnd },
  *   intentId?, idempotencyKey, actor, sourceEventId, renewal?, renewalOf?: { id, periodEnd } (the sweep's row; 409
  *   billing.renewal_stopped unless it still renews that period) }
- * When the member or the creator was erased (a deletion receipt), the payment is recorded and the period granted, but the
+ * A payment from Vibes when the member or the creator was erased is refused (410 billing.account_erased). A receipt for
+ * one (an erased subject or a deletion receipt) is recorded and the period granted, but the
  * subscription never renews: a receipt that settles late (queued in a freeze, a provider's redelivery) carries the
  * checkout's auto_renew from before the erasure, and must not restart the monthly charges.
  */
@@ -110,6 +111,9 @@ async function pay(ctx, input) {
         const gone = await erased(db, [subscriber, streamer]);
         if (of && (gone || !(prior && prior.id === of.id && prior.current_period_end === of.periodEnd && (prior.status === 'active' || prior.status === 'past_due')
             && prior.auto_renew && !prior.cancel_at_period_end))) fail(409, 'billing.renewal_stopped', 'this subscription no longer renews');
+        // A join from Vibes by an erased member, or to an erased creator, is refused (nothing charged). A provider receipt
+        // is money already taken: it is recorded, and never renews (autoRenew below).
+        if (gone && input.source === 'credit') fail(410, 'billing.account_erased', 'the member or the creator was deleted');
         // The tier (ops/tiers.js): the caller's, else the checkout's (a provider settlement), else the running one's.
         const meta0 = (intent && intent.metadata) || {};
         const tier = input.tier != null ? tiers.tierOf(rates, input.tier) : Number(meta0.tier || (prior && prior.tier) || 1);
@@ -400,7 +404,8 @@ async function stopForErasure(t, subjects, nowIso) {
 
 /**
  * Stripe charges the card on its own, so the erase transaction cannot stop it: on the sweep's beat (frozen or not,
- * server/renewal-beat.js), every Stripe subscription of an erased account (account_data_events), as the member or to the
+ * server/renewal-beat.js), every Stripe subscription of an erased account (erased_subjects, with the accounts merged into
+ * it, or its deletion receipt in account_data_events), as the member or to the
  * creator, that Stripe was not yet told to cancel is cancelled at Stripe at its period's end, then here, as cancel()
  * does. That includes a row the sweep expired here (stripe_not_renewed) while a refusal waited: Stripe still has it and
  * may still charge; only one Stripe itself ended (customer.subscription.deleted: 'canceled') is left alone. A refusal
@@ -412,7 +417,8 @@ async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
     const out = { canceled: 0, failed: 0, skipped: 0 };
     const rows = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider = 'stripe' AND s.status IN ('active', 'past_due', 'expired')
         AND s.provider_ref IS NOT NULL AND s.cancel_at_period_end = 0
-        AND EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer))
+        AND (EXISTS (SELECT 1 FROM erased_subjects x WHERE x.subject = s.subscriber OR x.subject = s.streamer)
+          OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer)))
         ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
     const stripe = adapters && adapters.stripe;
     for (const sub of rows) {

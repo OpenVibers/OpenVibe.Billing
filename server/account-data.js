@@ -80,6 +80,9 @@ function create({ db, log = console } = {}) {
         extraErase: async (t, subjects, counts) => {
             // A promotion's list audience names people: an erased account leaves every list (ops/promotions.js).
             counts.add(counts.erased, 'promotion_audiences', await require('./ops/promotions').forget(t, subjects));
+            // Every erased subject, the accounts merged into it too (the SDK's receipt names the account only): none of
+            // them is charged again, by a sweep, a late receipt, a join or Stripe (ops/erased.js).
+            await require('./ops/erased').record(t, subjects);
             // An erased account is never charged again: its membership, the subscriptions it pays from Vibes and its
             // restream places stop renewing (the rows stay, money records; paid periods run to their end).
             const at = new Date().toISOString();

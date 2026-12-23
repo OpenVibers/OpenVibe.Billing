@@ -93,14 +93,17 @@ async function assertNotFrozen(ctx) {
 }
 
 /**
- * Was any of these accounts erased (a deletion receipt in account_data_events, openvibe-sdk/account-data)? The receipt is
- * the record that outlives every row: an account erased before a release that added a stop is still erased. A failed
- * read throws; it is never read as "not erased".
+ * Was any of these accounts erased? Either an erased subject (erased_subjects, ops/erased.js: the account and every
+ * account merged into it, which the deletion receipt does not name) or a deletion receipt (account_data_events,
+ * openvibe-sdk/account-data). Both outlive every row: an account erased before a release that added a stop is still
+ * erased. A failed read throws; it is never read as "not erased".
  */
 async function erased(db, subjects) {
     const list = [...new Set((subjects || []).filter(Boolean).map(String))];
     if (!list.length) return false;
-    return !!(await db.prepare(`SELECT 1 AS x FROM account_data_events WHERE kind = 'deletion' AND subject IN (${list.map(() => '?').join(', ')}) LIMIT 1`).get(...list));
+    const marks = list.map(() => '?').join(', ');
+    if (await db.prepare(`SELECT 1 AS x FROM erased_subjects WHERE subject IN (${marks}) LIMIT 1`).get(...list)) return true;
+    return !!(await db.prepare(`SELECT 1 AS x FROM account_data_events WHERE kind = 'deletion' AND subject IN (${marks}) LIMIT 1`).get(...list));
 }
 
 /** Movement summary for a subject from a transaction's entries (used in API responses). */

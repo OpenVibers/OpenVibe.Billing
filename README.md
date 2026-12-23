@@ -423,7 +423,11 @@ about them: transactions sent and received, checkouts, cash-outs, subscriptions 
 the members' identities), entitlements, tips on their own PowerChat, usage, promo allowances, tier prices and connected
 payment accounts. A deletion keeps the money records (the ledger must still balance; payments are records the law
 requires) and removes settings: tier prices, connected payment accounts and staff sessions. Each deletion is confirmed
-once with its counts (`account_data_events`).
+once with its counts (`account_data_events`). An erased account, and every account merged into it, is never charged
+again: its renewals stop, a late receipt never renews, its Stripe subscriptions are cancelled at Stripe, and a join or
+checkout by or to it answers `410 billing.account_erased`. Every erased subject is kept in `erased_subjects` (the
+deletion receipt names the account only); the aliases of erasures before that table are found once by asking Network
+(`server/ops/erased.js`), and the Vibes renewals wait until that check has run.
 
 ## Acceptance
 

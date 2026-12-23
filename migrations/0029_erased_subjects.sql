@@ -1,0 +1,27 @@
+-- phase: expand
+-- Every subject of an erased account, so it is never charged again (server/ops/erased.js). Network's deletion names the
+-- account and the accounts merged into it (its aliases); openvibe-sdk/account-data erases them all but its receipt
+-- (account_data_events) keeps the account's own subject only, so an alias's membership, Vibes subscription, restream
+-- places, late receipt or Stripe subscription would go on charging. Written inside the erase transaction for each of them
+-- (server/account-data.js); the ids carry no other data.
+--   subject    the erased subject (the account itself or one merged into it)
+--   erased_as  the account it was erased with (= subject for the account itself)
+--   source     erasure (recorded by the erase) | receipt (an erasure before this migration: its deletion receipt) |
+--              network (an alias of such an erasure, found once by asking Network who it was merged into)
+CREATE TABLE erased_subjects (
+    subject text COLLATE "C" PRIMARY KEY,
+    erased_as text COLLATE "C" NOT NULL,
+    source text COLLATE "C" NOT NULL CHECK (source IN ('erasure', 'receipt', 'network')),
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO erased_subjects (subject, erased_as, source)
+    SELECT DISTINCT subject, subject, 'receipt' FROM account_data_events WHERE kind = 'deletion'
+    ON CONFLICT (subject) DO NOTHING;
+-- The erasures before this migration recorded no alias: their aliases are found once, by asking Network about the
+-- subjects that still renew (server/ops/erased.js backfillAliases). One row once that has run to the end.
+CREATE TABLE erased_alias_backfill (
+    id smallint PRIMARY KEY CHECK (id = 1),
+    checked integer NOT NULL,
+    found integer NOT NULL,
+    done_at timestamptz NOT NULL DEFAULT now()
+);

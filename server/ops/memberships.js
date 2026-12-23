@@ -120,6 +120,9 @@ async function join(ctx, { subject, plan, idempotencyKey, actor, site = null }) 
     return await money(db, async () => {
         const replay = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(idempotencyKey);
         if (replay) return { membership: present(await openOf(db, subject), ctx.now()), replay: true };
+        // An erased account (or one merged into it) never joins again: a token still valid after the erasure, or a trusted
+        // service, would otherwise charge the Vibes it left behind.
+        if (await erased(db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
         const now = ctx.now();
         const open = await openOf(db, subject);
         const same = open && open.plan === plan && Date.parse(open.period_end) > now;

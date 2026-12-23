@@ -6,7 +6,8 @@
  *   keys      the Network's RS256 signing keys: openvibe-sdk/auth createNetworkKeys (OV_NETWORK_PUBLIC_KEY pinned,
  *             else the JWKS, retried every 30 s until it loads, refreshed every 15 minutes, a rotation followed on
  *             an unknown kid) — verifies service tokens and the console's sign-in
- *   identity  Live user ids → canonical subjects, and subject ids → their public names, via
+ *   identity  Live user ids → canonical subjects, subject ids → their public names or the account they were merged
+ *             into (survivors), via
  *             POST /internal/identity/resolve-batch with a client-credentials token
  *             (audience openvibe.network, capability identity.subject.resolve)
  *   projects  the projects a person administers (GET /internal/projects?subject=usr_…, capability
@@ -82,6 +83,25 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
         return out;
     }
 
+    /**
+     * Subject ids → Map(subject id → { subject_id, deleted } | null): the account each one is now. A subject merged into
+     * another resolves to the one it was folded into (subject_id differs from the id asked); deleted is Network's
+     * tombstone. Used once to find the aliases of accounts erased before Billing recorded them (ops/erased.js).
+     */
+    async function survivors(subjectIds) {
+        const out = new Map();
+        const list = [...new Set(subjectIds.map(String))];
+        for (let i = 0; i < list.length; i += BATCH) {
+            const chunk = list.slice(i, i + BATCH);
+            const results = await post({ subject_ids: chunk });
+            for (const k of chunk) {
+                const p = results[k];
+                out.set(k, p && p.subject && p.subject.type === 'user' && typeof p.subject.id === 'string' ? { subject_id: p.subject.id, deleted: p.deleted === true } : null);
+            }
+        }
+        return out;
+    }
+
     /** Live user ids → Map(String(id) → subject id | null). */
     async function resolveLiveUsers(liveIds) {
         const out = new Map();
@@ -96,7 +116,7 @@ function createIdentity(config, { fetchImpl = globalThis.fetch } = {}) {
         }
         return out;
     }
-    return { resolveLiveUsers, profiles };
+    return { resolveLiveUsers, profiles, survivors };
 }
 
 /**
