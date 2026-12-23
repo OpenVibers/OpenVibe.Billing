@@ -25,12 +25,12 @@ function stable(v) {
 
 const hashOf = (req) => crypto.createHash('sha256').update(`${req.method} ${req.baseUrl}${req.path}\n${stable(req.body || {})}`).digest('hex');
 
-/** Whether this request is a replay of one already answered (same principal, key and request), without answering it. */
-async function isReplay(db, req) {
+/** The stored answer this request replays (same principal, key and request) as { status, body }, or null, without answering it. */
+async function replayOf(db, req) {
     const key = req.get('Idempotency-Key');
-    if (!key || !KEY_RE.test(key) || !req.principal) return false;
-    const row = await db.prepare('SELECT request_hash FROM idempotency_keys WHERE key = ?').get(`${req.principal.sub}:${key}`);
-    return !!(row && row.request_hash === hashOf(req));
+    if (!key || !KEY_RE.test(key) || !req.principal) return null;
+    const row = await db.prepare('SELECT request_hash, status, response FROM idempotency_keys WHERE key = ?').get(`${req.principal.sub}:${key}`);
+    return row && row.request_hash === hashOf(req) ? { status: row.status, body: JSON.parse(row.response) } : null;
 }
 
 function idempotent(db, now) {
@@ -62,4 +62,4 @@ function idempotent(db, now) {
     };
 }
 
-module.exports = { idempotent, isReplay, stable };
+module.exports = { idempotent, replayOf, stable };
