@@ -137,6 +137,38 @@ const DAY = 86_400_000;
         } finally { t.db.prepare = prepare; }
     });
 
+    await check('after a price change the proposal compares only the payments at today\'s prices', async () => {
+        // Today's prices took effect 10 days ago: at par, nothing over the credit. 15 days ago 1,000 Vibes cost $15.00.
+        const from = Date.now() - 10 * DAY;
+        const t2 = await boot({ network, env: { BASE_URL: 'https://billing.test', BILLING_STAFF_SUBJECTS: staff, BILLING_SESSION_SECRET: SESSION_SECRET, BILLING_LIMITS: 'off',
+            BILLING_NEXT_RATES_FROM: new Date(from).toISOString(), BILLING_NEXT_PRICE_TIERS: '[{"min":0,"usd_per_bit":0.01}]', BILLING_NEXT_MIN_PURCHASE_BITS: '100' } });
+        try {
+            const buyer2 = t2.user(9302, 'buyer2');
+            const settle = async (ref, paid) => {
+                const res = await t2.call('POST', '/api/v1/purchases/settle', { body: { provider: 'paypal', provider_ref: ref, subject: buyer2, amount_cents: paid, bits: 1000 } });
+                assert.strictEqual(res.status, 201, res.text);
+            };
+            const notice = (capture, fee) => providers.store(t2.ctx, 'paypal', { eventId: `WH2-${capture}`, type: 'PAYMENT.CAPTURE.COMPLETED',
+                payload: { id: `WH2-${capture}`, event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: { id: capture, seller_receivable_breakdown: { paypal_fee: { currency_code: 'USD', value: fee } } } } });
+            t2.clock.offset = -15 * DAY;
+            await settle('CAP-BEFORE', 1500); await notice('CAP-BEFORE', '0.82');
+            t2.clock.offset = 0;
+            await settle('CAP-TODAY', 1000); await notice('CAP-TODAY', '0.59');
+            const r = await report(t2.ctx, { months: 3 });
+            assert.deepStrictEqual([r.summary.payments, r.summary.over_bps], [2, 2000], 'both payments are shown');
+            assert.strictEqual(r.prices_from, new Date(from).toISOString());
+            assert.deepStrictEqual(r.proposal, { direction: 'raise', fee_bps: 590, over_bps: 0, based_on: 1 }, 'today\'s packs leave nothing for a 5.90 % fee');
+            const login = await fetch(`${t2.base}/auth/login?next=%2Fprocessing-costs`, { redirect: 'manual' });
+            const loc = new URL(login.headers.get('location'));
+            const flow = setCookies(login).find((c) => c.startsWith('ovb_flow='));
+            const code = network.authorize({ subject_id: staff, role: 'admin', is_owner: true, username: 'staffer', challenge: loc.searchParams.get('code_challenge'), redirect_uri: loc.searchParams.get('redirect_uri'), nowMs: Date.now() });
+            const cb = await fetch(`${t2.base}/auth/callback?code=${code}&state=${encodeURIComponent(loc.searchParams.get('state'))}`, { redirect: 'manual', headers: { Cookie: flow.split(';')[0] } });
+            const sess = setCookies(cb).find((c) => c.startsWith('__Host-ovb_staff=') && !c.startsWith('__Host-ovb_staff=;')).split(';')[0];
+            const page = await (await fetch(`${t2.base}/processing-costs?months=3`, { headers: { Cookie: sess } })).text();
+            assert.match(page, new RegExp(`the packs leave 0\\.00% over the credit \\(on the 1 payments whose fee is known at today's prices \\(since ${new Date(from).toISOString().slice(0, 10)}\\)\\)[\\s\\S]*?could be raised`));
+        } finally { await t2.close(); }
+    });
+
     await t.close();
     await network.close();
     done();

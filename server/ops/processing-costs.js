@@ -7,6 +7,9 @@
  *
  *   report(ctx, { months })   the last `months` calendar months (UTC, this one included; 1 to 12, default 3)
  *
+ * The proposal compares only the payments made at today's prices (`basis`; from `prices_from`, the moment the last
+ * scheduled rate change took effect, when that falls inside the months shown).
+ *
  * Counted: settled, non-test 'purchase' transactions (Vibes packs bought with money). Per month and way to pay: the
  * payments, what people paid, the credit it bought (metadata.value_cents), what is left over the credit
  * (paid − credit: the processing allowance plus any margin), and the provider's real fee where the provider reported it.
@@ -104,8 +107,14 @@ async function report(ctx, { months } = {}) {
         }
     }
 
+    // The proposal is about today's pack prices, so it counts only the payments made at them: from the moment the last
+    // scheduled change (the one announced on the policy page) took effect. Payments at the prices before it stay in the
+    // months and the totals, but would otherwise pull the proposal toward prices nobody pays any more.
+    const sched = ctx.rates && ctx.rates.schedule;
+    const pricesFrom = sched && Number.isFinite(sched.from) && sched.from <= ctx.now() && iso(sched.from) > since ? iso(sched.from) : null;
     const byMonth = new Map();
     const all = blank('all');
+    const today = blank('today');
     let skipped = 0;
     for (const t of txns) {
         let meta;
@@ -120,6 +129,7 @@ async function report(ctx, { months } = {}) {
         const mm = byMonth.get(month);
         if (!mm.providers.has(provider)) mm.providers.set(provider, blank(provider));
         add(mm.providers.get(provider), r); add(mm.total, r); add(all, r);
+        if (!pricesFrom || String(t.created_at) >= pricesFrom) add(today, r);
     }
 
     const out = [...byMonth.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([month, mm]) => ({
@@ -128,12 +138,14 @@ async function report(ctx, { months } = {}) {
         providers: [...mm.providers.values()].sort((a, b) => b.paid_cents - a.paid_cents || (a.key < b.key ? -1 : 1)).map((p) => finish(p, mm.total.paid_cents)),
     }));
     const summary = finish(all, all.paid_cents);
-    // A proposal for the owner to review, never a change: only with real fees to compare, and only past 0.3 points.
+    const basis = finish(today, today.paid_cents);
+    // A proposal for the owner to review, never a change: only with real fees to compare at today's prices, and only
+    // past 0.3 points.
     let proposal = null;
-    if (summary.fee_known > 0 && summary.fee_bps != null && summary.over_bps != null && Math.abs(summary.fee_bps - summary.over_bps) > PROPOSE_BPS) {
-        proposal = { direction: summary.fee_bps > summary.over_bps ? 'raise' : 'lower', fee_bps: summary.fee_bps, over_bps: summary.over_bps, based_on: summary.fee_known };
+    if (basis.fee_known > 0 && basis.fee_bps != null && basis.over_bps != null && Math.abs(basis.fee_bps - basis.over_bps) > PROPOSE_BPS) {
+        proposal = { direction: basis.fee_bps > basis.over_bps ? 'raise' : 'lower', fee_bps: basis.fee_bps, over_bps: basis.over_bps, based_on: basis.fee_known };
     }
-    return { since, months: m, threshold_bps: PROPOSE_BPS, months_list: out, summary, proposal, without_amounts: skipped };
+    return { since, months: m, threshold_bps: PROPOSE_BPS, months_list: out, summary, prices_from: pricesFrom, basis, proposal, without_amounts: skipped };
 }
 
 module.exports = { report, feeOf, PROPOSE_BPS };

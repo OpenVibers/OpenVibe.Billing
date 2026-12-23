@@ -354,12 +354,16 @@ function processingCosts({ staff, csrf, frozen, r }) {
 <td data-k="Real fees"><span>${fee(a)}</span></td><td data-k="Fee known">${n(a.fee_known)} of ${n(a.payments)}</td></tr>`;
     const s = r.summary;
     const p = r.proposal;
+    const b = r.basis || s;
+    const day = (v) => String(v).slice(0, 10);
+    const atToday = r.prices_from ? html` at today's prices (since ${day(r.prices_from)})` : '';
     return layout({
         title: 'Processing costs', section: 'costs', staff, csrf, frozen, body: html`<h1>Processing costs</h1>
 <p class="muted">What the payment providers really took, against what each pack leaves over the credit it buys, and how people paid. Vibes packs paid with money only; test payments are left out, refunds are not taken off. Months are UTC. Nothing here changes a price.</p>
 <div class="tabs">${[1, 3, 6, 12].map((m) => html`<a href="/processing-costs?months=${m}" class="${m === r.months ? 'on' : ''}">${m === 1 ? 'This month' : `${m} months`}</a>`)}</div>
-${p ? html`<div class="banner error"><strong>Proposal for the owner:</strong> the real fees were ${pct(p.fee_bps)} of what people paid, and the packs leave ${pct(p.over_bps)} over the credit (on the ${n(p.based_on)} payments whose fee is known). That is more than ${pct(r.threshold_bps)} apart, so the pack prices could be ${p.direction === 'raise' ? 'raised' : 'lowered'}. Nothing changes on its own: a new price needs the owner's yes, and is announced on the <a href="/policy">policy page</a> before its day.</div>`
-        : s.fee_known ? html`<div class="banner done">The real fees and what the packs leave over the credit are within ${pct(r.threshold_bps)} of each other. No change to propose.</div>`
+${p ? html`<div class="banner error"><strong>Proposal for the owner:</strong> the real fees were ${pct(p.fee_bps)} of what people paid, and the packs leave ${pct(p.over_bps)} over the credit (on the ${n(p.based_on)} payments whose fee is known${atToday}). That is more than ${pct(r.threshold_bps)} apart, so the pack prices could be ${p.direction === 'raise' ? 'raised' : 'lowered'}. Nothing changes on its own: a new price needs the owner's yes, and is announced on the <a href="/policy">policy page</a> before its day.</div>`
+        : b.fee_known ? html`<div class="banner done">The real fees and what the packs leave over the credit${atToday} are within ${pct(r.threshold_bps)} of each other. No change to propose.</div>`
+        : s.fee_known ? html`<div class="card muted">No real fees reported yet for payments${atToday}, so there is nothing to compare. Payments at the earlier prices are shown below but not compared.</div>`
         : html`<div class="card muted">No real fees reported yet in these months, so there is nothing to compare. PayPal and Square report their fee; other ways to pay show "not reported".</div>`}
 <div class="grid gap-top">
 <div class="card"><div class="k">Payments</div><div class="v">${n(s.payments)}</div><div class="muted">${usd(s.paid_cents)} paid</div></div>
