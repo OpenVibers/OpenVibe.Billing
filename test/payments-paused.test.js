@@ -228,14 +228,15 @@ function fakeProviders() {
         });
 
         await check('3c. retries of a checkout that was opened are safe, open or closed', async () => {
-            // A service's retry of an intent it already opened answers what it answered, closed or not.
+            // A service's retry of an intent it already opened: closed, never its link again and never "nothing was
+            // charged" (test/payments-closed-replay.test.js has the paid case); open, what it answered.
             open(true);
             const body = { provider: 'stripe', kind: 'purchase', subject: buyer, bits: 1000 };
             const first = await t.call('POST', '/api/v1/intents', { body, key: 'service-retry-0001' });
             assert.strictEqual(first.status, 201, first.text);
             open(false);
             const again = await t.call('POST', '/api/v1/intents', { body, key: 'service-retry-0001' });
-            assert.deepStrictEqual([again.status, again.headers.get('idempotent-replayed'), again.json.intent.id], [201, 'true', first.json.intent.id], again.text);
+            assert.deepStrictEqual([again.status, again.json.detail, again.json.details.intent.id], [409, UNCONFIRMED, first.json.intent.id], again.text);
 
             // A wallet retry of a checkout opened before the close: not "nothing was charged" while unconfirmed; paid once settled.
             open(true);
