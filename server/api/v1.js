@@ -13,8 +13,8 @@ const express = require('express');
 const { http, capabilities } = require('openvibe-contracts');
 const { getTxn, present: presentTxn, balance, BillingError, money } = require('../ledger');
 const { A, userSubject, positiveInt, isFrozen, fail } = require('../ops/common');
-const { paymentsOpen, paymentsState, assertPaymentsOpen, openHostedCheckout, captureOrder } = require('../ops/payments-open');
-const { idempotent, isReplay } = require('./idempotency');
+const { paymentsOpen, paymentsState, assertPaymentsOpen, refuseUnconfirmed, openHostedCheckout, captureOrder } = require('../ops/payments-open');
+const { idempotent, replayOf } = require('./idempotency');
 const { actorOf } = require('./auth');
 const { personOf } = require('./actor-limits');
 const purchases = require('../ops/purchases');
@@ -72,14 +72,21 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
      * A route that takes real money: a write whose handler runs only while payments are open (ops/payments-open.js).
      * Closed, it is refused before the per-person limit (a refusal costs no budget, so a retry reads the paused words,
      * not "too many requests") and is not stored, so the key works once open. A replay of a call that already succeeded
-     * passes, and the idempotency store answers what it answered: never "nothing was charged" for a checkout that may
-     * have been paid.
+     * is answered from its intent as it stands now, as the wallet does (ops/wallet-checkout.js): paid, the stored answer
+     * with the intent settled and no checkout link; not confirmed, 409 billing.payments_closed with the intent. Never
+     * "nothing was charged" for a checkout that may have been paid, and never its link again, so nobody pays while closed.
      */
     const taking = (cap, handler, limit) => {
         const [may, frozen, ...rest] = write(cap, handler, limit);
         const open = wrap(async (req, res, next) => {
-            if (!paymentsOpen(ctx) && !(await isReplay(db, req))) assertPaymentsOpen(ctx);
-            next();
+            if (paymentsOpen(ctx)) return next();
+            const prior = await replayOf(db, req);
+            if (!prior) assertPaymentsOpen(ctx);
+            const id = prior.body && prior.body.intent && prior.body.intent.id;
+            const intent = id ? await intents.find(db, id) : null;
+            if (!intent || intent.status !== 'settled') refuseUnconfirmed(ctx, intent);
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(prior.status).json({ ...prior.body, intent: intents.present(intent), checkout_url: null, payments: paymentsState(ctx) });
         });
         return [may, frozen, open, ...rest];
     };
