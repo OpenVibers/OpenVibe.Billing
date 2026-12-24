@@ -30,10 +30,14 @@ const MONTH_DEFAULT = 3;
 const PROPOSE_BPS = 30;   // 0.3 percentage points of what people paid
 const FEE_EVENTS = { paypal: ['PAYMENT.CAPTURE.COMPLETED'], square: ['payment.created', 'payment.updated'] };
 
+// A USD amount as PayPal writes it: digits with at most two decimals ("0.85"). Anything else (blank or whitespace,
+// which Number() would read as 0, a sign, an exponent, hex, a boolean, an array) is not a fee anyone reported.
+const USD_AMOUNT = /^\d+(\.\d{1,2})?$/;
 const usdCents = (v) => {
-    if (v == null || v === '') return null;
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+    const s = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null;
+    if (s == null || !USD_AMOUNT.test(s)) return null;
+    const c = Math.round(Number(s) * 100);
+    return Number.isSafeInteger(c) ? c : null;
 };
 
 /** { receipt_ref, fee_cents } from one stored provider event, or null when it reports no usable fee. */

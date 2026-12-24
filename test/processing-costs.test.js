@@ -169,6 +169,28 @@ const DAY = 86_400_000;
         } finally { await t2.close(); }
     });
 
+    await check('blank-fee-is-unknown: a fee that is blank or not an amount is "not reported", never a fee of zero', async () => {
+        const pp = (value) => feeOf('paypal', JSON.stringify({ resource: { id: 'X', seller_receivable_breakdown: { paypal_fee: { currency_code: 'USD', value } } } }));
+        for (const v of [' ', '   ', '\t', '\n', '', true, false, [], ['0'], {}, '-0.5', '0x10', '1e2', ' 0.85', '0.855', 'Infinity', null]) {
+            assert.strictEqual(pp(v), null, `${JSON.stringify(v)} is not a known fee`);
+        }
+        assert.deepStrictEqual([pp('0'), pp('0.00'), pp('0.85'), pp('12.5'), pp(0.85)].map((f) => f && f.fee_cents), [0, 0, 85, 1250, 85]);
+        // Through the report: a month whose only PayPal fee came blank has no known fee and proposes nothing, and a
+        // blank notice after a real one does not turn the real fee into zero.
+        t.clock.offset = 124 * DAY;
+        await buy('paypal', 'CAP-BLANK', 1055, 1000);
+        await paypalNotice('CAP-BLANK', '   ');
+        let r = await report(t.ctx, { months: 1 });
+        assert.deepStrictEqual([r.summary.payments, r.summary.fee_known, r.summary.fee_cents, r.summary.fee_bps, r.proposal], [1, 0, 0, null, null]);
+        const page = await get('/processing-costs?months=1', await signIn(staff));
+        assert.match(page.text, /No real fees reported yet in these months, so there is nothing to compare/);
+        await buy('paypal', 'CAP-KEPT', 1055, 1000);
+        await paypalNotice('CAP-KEPT', '0.62');
+        await paypalNotice('CAP-KEPT', ' ');
+        r = await report(t.ctx, { months: 1 });
+        assert.deepStrictEqual([r.summary.payments, r.summary.fee_known, r.summary.fee_cents], [2, 1, 62]);
+    });
+
     await t.close();
     await network.close();
     done();
