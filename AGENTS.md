@@ -54,7 +54,8 @@ balances, or any product UI.
 - **Database:** [server/db.js](server/db.js); schema in [migrations/](migrations/) (`0001…0018`).
 - **Ledger:** [server/ledger.js](server/ledger.js), [server/money/](server/money/) (reasons),
   [server/ops/](server/ops/) — `transfers.js`, `cashouts.js`, `subscriptions.js`, `promo.js`,
-  `rating.js`, `usage.js`, `intents.js`, `wallet.js`, `admin.js`.
+  `rating.js`, `usage.js`, `intents.js`, `wallet.js`, `admin.js`, `processing-costs.js` (the console's read-only
+  Processing costs page: providers' real fees against what packs leave over the credit, and the payment mix).
 - **API:** [server/api/](server/api/) — `v1.js`, `internal.js`, `me.js`, `webhooks.js`,
   `subject-assertion.js`, `idempotency.js`, `auth.js`, `actor-limits.js`.
 - **Providers:** [server/providers/](server/providers/) — `powerchat.js`, `stripe.js`, `paypal.js`,
