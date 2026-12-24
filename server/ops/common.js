@@ -92,6 +92,20 @@ async function assertNotFrozen(ctx) {
     if (await isFrozen(ctx.db)) fail(503, 'billing.frozen', 'the economy is frozen: writes are refused, reads are served');
 }
 
+/**
+ * Was any of these accounts erased? Either an erased subject (erased_subjects, ops/erased.js: the account and every
+ * account merged into it, which the deletion receipt does not name) or a deletion receipt (account_data_events,
+ * openvibe-sdk/account-data). Both outlive every row: an account erased before a release that added a stop is still
+ * erased. A failed read throws; it is never read as "not erased".
+ */
+async function erased(db, subjects) {
+    const list = [...new Set((subjects || []).filter(Boolean).map(String))];
+    if (!list.length) return false;
+    const marks = list.map(() => '?').join(', ');
+    if (await db.prepare(`SELECT 1 AS x FROM erased_subjects WHERE subject IN (${marks}) LIMIT 1`).get(...list)) return true;
+    return !!(await db.prepare(`SELECT 1 AS x FROM account_data_events WHERE kind = 'deletion' AND subject IN (${marks}) LIMIT 1`).get(...list));
+}
+
 /** Movement summary for a subject from a transaction's entries (used in API responses). */
 function subjectRef(id) { return id ? { type: 'user', id } : null; }
 
@@ -111,4 +125,4 @@ function creditsOpenFor(config, subject) {
     return Boolean(id) && testers.includes(id);
 }
 
-module.exports = { creditsOpenFor, A, BITS, CENTS, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, userSubject, positiveInt, text, isFrozen, assertNotFrozen, subjectRef };
+module.exports = { creditsOpenFor, A, BITS, CENTS, MAX_RECEIPT_CENTS, entry, receiptEntries, fail, userSubject, positiveInt, text, isFrozen, assertNotFrozen, erased, subjectRef };

@@ -595,7 +595,14 @@ function v1Router({ ctx, auth, adapters, limits, subjectAssertion }) {
         const row = await providers.reprocess(ctx, adapters, Number(req.params.id));
         res.json({ event: providers.present(row) });
     }));
-    r.post('/admin/sweep', auth.needs(CAP.admin), notFrozen, wrap(async (req, res) => res.json(await subscriptions.sweep(ctx))));
+    r.post('/admin/sweep', auth.needs(CAP.admin), notFrozen, wrap(async (req, res) => {
+        // As on the renewal beat (server/renewal-beat.js): no renewal before the aliases of accounts erased before Billing
+        // recorded them are known (ops/erased.js), so an alias nobody checked is never charged.
+        try { await require('../ops/erased').backfillAliases(ctx); } catch (e) {
+            fail(503, 'billing.erased_aliases_unchecked', `the accounts merged into erased ones could not be checked, so nothing renews yet: ${e && e.message ? e.message : 'error'}`);
+        }
+        res.json(await subscriptions.sweep(ctx));
+    }));
     // Payments closed reaches the providers now, not at the next hourly beat (ops/payments-drain.js): open checkouts
     // withdrawn and Stripe's renewals paused, or, once open, those pauses lifted. No money moves; what it did is listed.
     r.post('/admin/payments/drain', auth.needs(CAP.admin), wrap(async (req, res) => {

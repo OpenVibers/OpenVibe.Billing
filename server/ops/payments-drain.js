@@ -7,7 +7,8 @@
  *             cannot withdraw an invoice and says so), and every Stripe subscription has its renewals paused at Stripe
  *             (pause_collection void), since Stripe would otherwise charge the card on its own.
  *   resume()  once open again: the pauses drain() made are lifted, for a subscription that is still running here; one
- *             that ended here meanwhile is canceled at Stripe instead, so it never charges again.
+ *             that ended here meanwhile, or whose member or creator was erased, is canceled at Stripe instead, so it never
+ *             charges again.
  *   reconcile() the one the hourly job and the staff route call: drain() or resume(), by the current setting.
  *
  * Money already taken is never touched: a session already paid answers 'complete' and its notice settles it; a payment
@@ -16,6 +17,7 @@
  * a provider refusal is recorded as 'failed' and tried again next time. Nothing here writes the ledger.
  */
 const { iso } = require('../ledger');
+const { erased } = require('./common');
 const intents = require('./intents');
 const subscriptions = require('./subscriptions');
 const { paymentsOpen } = require('./payments-open');
@@ -84,9 +86,22 @@ async function resume(ctx, adapters, { limit = 200 } = {}) {
     for (const row of rows) {
         if (!stripe || !stripe.enabled) { out.skipped++; continue; }
         const sub = await subscriptions.find(ctx.db, row.target_id);
-        const running = sub && (sub.status === 'active' || sub.status === 'past_due') && !sub.cancel_at_period_end;
+        // An erased member or creator (a deletion receipt) is never running: its renewals are never lifted, it is cancelled.
+        // One merged into an account erased before migration 0029 is asked about first (ops/erased.js), also when this runs
+        // shortly after boot, before the renewal beat's one-time check: Network unable to answer leaves the pause in place,
+        // tried again next time.
+        if (sub) {
+            try { await require('./erased').assertChecked(ctx, [sub.subscriber, sub.streamer]); } catch (e) {
+                out.failed++;
+                await ctx.db.prepare('UPDATE payments_pause_actions SET detail = ?, attempts = attempts + 1 WHERE target_type = ? AND target_id = ?')
+                    .run(`resume waits: ${String(e.detail || e.message).slice(0, 480)}`, row.target_type, row.target_id);
+                continue;
+            }
+        }
+        const running = sub && (sub.status === 'active' || sub.status === 'past_due') && !sub.cancel_at_period_end
+            && !await erased(ctx.db, [sub.subscriber, sub.streamer]);
         try {
-            // Still running here: Stripe may charge again. Ended here meanwhile: Stripe must never charge it again.
+            // Still running here: Stripe may charge again. Ended here (or erased) meanwhile: Stripe must never charge it again.
             if (running) await stripe.resumeRenewals(row.provider_ref); else await stripe.cancelAtPeriodEnd(row.provider_ref);
         } catch (e) {
             out.failed++;

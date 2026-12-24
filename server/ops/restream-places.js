@@ -20,7 +20,7 @@
  *   of(db, subject, nowMs)            the person's plan now, or null
  */
 const { post, requireFunds, money, prefixedId, getTxnByKey } = require('../ledger');
-const { A, BITS, entry, fail } = require('./common');
+const { A, BITS, entry, fail, erased } = require('./common');
 const memberships = require('./memberships');
 
 const ITEM = 'restream.places';
@@ -123,6 +123,8 @@ async function charge(ctx, { subject, idempotencyKey, actor, price, offer, planI
 async function join(ctx, { subject, offer, idempotencyKey, actor, site = null }) {
     const approved = approvedOffer(offer);
     const { db } = ctx;
+    // An alias of an account erased before migration 0029 that nothing has asked Network about yet (ops/erased.js).
+    await require('./erased').assertChecked(ctx, [subject]);
     return await money(db, async () => {
         // A retry of a committed purchase answers its receipt, even when the answer was lost or the plan changed since;
         // the same key for another purchase or another offer is refused, never a second charge.
@@ -136,6 +138,8 @@ async function join(ctx, { subject, offer, idempotencyKey, actor, site = null })
             return { plan: soldPlan(m), txn: prior, replay: true };
         }
         if (!settings(ctx).enabled) fail(503, 'billing.plan_unavailable', 'more restream places are not offered yet');
+        // An erased account (or one merged into it) never buys again (ops/memberships.js join says why).
+        if (await erased(db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
         const now = ctx.now();
         const { open, running, price, offer: current } = await offerFor(ctx, subject, site);
         if (!sameOffer(current, approved)) fail(409, 'billing.offer_changed', 'the price or the places changed since the person saw them: quote again and ask them', { offer: current });
@@ -176,7 +180,7 @@ async function cancel(ctx, { subject }) {
  * One due plan, decided and settled in one serializable transaction on the row as it is now (never on the list the
  * sweep read, which a cancel, a purchase or another sweep may have changed since):
  *   - already settled (renewed, replaced, ended) or not due any more: nothing;
- *   - product off, cancelled, no renewal, or found later than the renewal window (the sweep did not run): it ends,
+ *   - product off, cancelled, no renewal, an erased account, or found later than the renewal window (the sweep did not run): it ends,
  *     nothing charged; a renewal never bills time that has passed;
  *   - no monthly price, or a price above the one the person approved (the plan's price_cents): it ends, nothing charged;
  *   - not enough Vibes: retried by each sweep within BILLING_RENEWAL_GRACE_DAYS (no places meanwhile), then it ends;
@@ -194,7 +198,8 @@ async function settle(ctx, id) {
     };
     const graceMs = Math.max(0, Number(ctx.rates && ctx.rates.renewalGraceDays) || 0) * DAY;
     const late = now - Date.parse(p.period_end);
-    if (!settings(ctx).enabled || p.status !== 'active' || !p.auto_renew || late > Math.max(DAY, graceMs)) return await ends();
+    // An erased account never renews, also one erased before its plan's stop existed (its deletion receipt says so).
+    if (!settings(ctx).enabled || p.status !== 'active' || !p.auto_renew || late > Math.max(DAY, graceMs) || await erased(db, [p.subject])) return await ends();
     let price;
     try { price = await priceFor(ctx, p.subject, null); } catch (e) {
         if (e && e.code === 'billing.plan_unavailable') return await ends();

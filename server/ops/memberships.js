@@ -11,7 +11,7 @@
  *   of(db, subject, nowMs)            the person's membership now, or null
  */
 const { post, requireFunds, money, prefixedId } = require('../ledger');
-const { A, BITS, entry, fail } = require('./common');
+const { A, BITS, entry, fail, erased } = require('./common');
 const priceBook = require('./price-book');
 const promotions = require('./promotions');
 
@@ -117,9 +117,14 @@ async function grantEntitlement(db, subject, plan, start, end, txnId, nowMs) {
 async function join(ctx, { subject, plan, idempotencyKey, actor, site = null }) {
     if (!PLANS.includes(plan)) fail(422, 'billing.invalid_input', `plan must be one of ${PLANS.join(', ')}`);
     const { db } = ctx;
+    // An alias of an account erased before migration 0029 that nothing has asked Network about yet (ops/erased.js).
+    await require('./erased').assertChecked(ctx, [subject]);
     return await money(db, async () => {
         const replay = await db.prepare('SELECT id FROM transactions WHERE idempotency_key = ?').get(idempotencyKey);
         if (replay) return { membership: present(await openOf(db, subject), ctx.now()), replay: true };
+        // An erased account (or one merged into it) never joins again: a token still valid after the erasure, or a trusted
+        // service, would otherwise charge the Vibes it left behind.
+        if (await erased(db, [subject])) fail(410, 'billing.account_erased', 'this account was deleted');
         const now = ctx.now();
         const open = await openOf(db, subject);
         const same = open && open.plan === plan && Date.parse(open.period_end) > now;
@@ -163,14 +168,23 @@ async function sweep(ctx, { limit = 200 } = {}) {
     const due = await db.prepare("SELECT * FROM memberships WHERE status IN ('active', 'cancelled') AND period_end <= ? ORDER BY period_end LIMIT ?").all(iso(now), limit);
     for (const m of due) {
         if (m.status === 'active' && m.auto_renew) {
+            let stale = false;
             try {
                 await money(db, async () => {
+                    stale = false;
+                    // Decided on the row as it is now, not on the list read above: a cancel or an erasure (server/account-data.js)
+                    // that landed since is never charged, and a period renewed meanwhile is not renewed twice. An account erased
+                    // before the erasure stopped memberships (its row still renews) is known by its deletion receipt.
+                    const cur = await db.prepare('SELECT status, auto_renew, period_end FROM memberships WHERE id = ?').get(m.id);
+                    if (!cur || cur.period_end !== m.period_end || !(cur.status === 'active' || cur.status === 'cancelled')) { stale = true; return; }
+                    if (cur.status !== 'active' || !cur.auto_renew || await erased(db, [m.subject])) fail(409, 'billing.renewal_stopped', 'the membership no longer renews');
                     const start = Date.parse(m.period_end);
                     const { txn, priceCents, end } = await charge(ctx, { subject: m.subject, plan: m.plan, idempotencyKey: `membership-renew:${m.id}:${m.period_end}`, actor: { principal: 'billing:sweep' }, start, renewal: true });
                     await db.prepare('UPDATE memberships SET period_end = ?, price_cents = ?, last_txn = ?, updated_at = ? WHERE id = ?').run(iso(end), priceCents, txn.id, iso(now), m.id);
                     await grantEntitlement(db, m.subject, m.plan, start, end, txn.id, now);
                     await grantCredit(ctx, m.subject, m.plan, `renew:${m.id}:${m.period_end}`, { lapseKey: `renew:${m.id}:${m.period_end}` });
                 });
+                if (stale) continue;
                 out.renewed.push(m.id);
                 continue;
             } catch (err) {
@@ -184,4 +198,13 @@ async function sweep(ctx, { limit = 200 } = {}) {
     return out;
 }
 
-module.exports = { join, cancel, sweep, of, present, priceFor, priceCentsFor, itemPriceFor, PLANS, PERIOD_DAYS, KIND };
+/**
+ * An erased account (server/account-data.js, inside the erase transaction): its membership never renews again, so its
+ * Vibes are never charged; the row and the receipts stay as money records. The paid period runs to its end.
+ */
+async function stopForErasure(t, subjects, nowIso) {
+    return await t.exec(`UPDATE memberships SET status = 'cancelled', auto_renew = false, cancelled_at = COALESCE(cancelled_at, $2), updated_at = $2
+        WHERE subject = ANY($1::text[]) AND (status = 'active' OR (status = 'cancelled' AND auto_renew))`, [subjects.map(String), nowIso]);
+}
+
+module.exports = { join, cancel, sweep, stopForErasure, of, present, priceFor, priceCentsFor, itemPriceFor, PLANS, PERIOD_DAYS, KIND };

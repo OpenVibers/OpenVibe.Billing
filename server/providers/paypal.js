@@ -101,8 +101,9 @@ function createPaypal(cfg, { fetchImpl = globalThis.fetch } = {}) {
     }
 
     /** Capture an approved order; returns a settlement plan built from the capture. */
-    async function capture(ctx, intent, { admit } = {}) {
+    async function capture(ctx, intent, { admit, stillAllowed } = {}) {
         const bearer = await token();
+        if (stillAllowed) await stillAllowed();   // the account not erased meanwhile (ops/payments-open.js captureOrder)
         if (admit) admit();   // the request below takes the money: nothing is awaited between this and it
         const j = await json(`${cfg.apiBase}/v2/checkout/orders/${encodeURIComponent(intent.provider_ref)}/capture`, {
             method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'PayPal-Request-Id': intent.id }, body: '{}',

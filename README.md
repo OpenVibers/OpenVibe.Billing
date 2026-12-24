@@ -69,7 +69,7 @@ promo write changes both in one transaction.
 - OpenVibe.Network (JWKS for service tokens; SSO with PKCE for the staff console; `identity.subject.resolve` for the Live import)
 - OpenVibe.Events (the SDK outbox relay, when `EVENTS_URL` and the OAuth client secret are set)
 - the payment providers whose secrets are configured (none in production today)
-- `openvibe-contracts` v0.489.0, `openvibe-sdk` v0.239.0 (service tokens, per-person limits, `openvibe-sdk/db`, `openvibe-sdk/service`, `openvibe-sdk/vibes`), `openvibe-shared` v4.494.0, pinned by release tarball
+- `openvibe-contracts` v0.495.0, `openvibe-sdk` v0.244.0 (service tokens, per-person limits, `openvibe-sdk/db`, `openvibe-sdk/service`, `openvibe-sdk/vibes`), `openvibe-shared` v4.514.0, pinned by release tarball
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-person limit counters (optional: without `VALKEY_URL` they count in the process)
 
@@ -423,7 +423,14 @@ about them: transactions sent and received, checkouts, cash-outs, subscriptions 
 the members' identities), entitlements, tips on their own PowerChat, usage, promo allowances, tier prices and connected
 payment accounts. A deletion keeps the money records (the ledger must still balance; payments are records the law
 requires) and removes settings: tier prices, connected payment accounts and staff sessions. Each deletion is confirmed
-once with its counts (`account_data_events`).
+once with its counts (`account_data_events`). An erased account, and every account merged into it, is never charged
+again: its renewals stop, a late receipt never renews, its Stripe subscriptions are cancelled at Stripe, and a join or
+checkout by or to it answers `410 billing.account_erased`. Every erased subject is kept in `erased_subjects` (the
+deletion receipt names the account only); the aliases of erasures before that table are found once by asking Network
+(`server/ops/erased.js`), and the Vibes renewals wait until that check has run. A subject that check never saw (an
+alias with nothing renewing then) is asked about once before anything charges it, is paid by a fan, captures a PayPal
+order or has its Stripe renewals lifted; while Network cannot answer that is `503 billing.erased_aliases_unchecked`.
+An approved PayPal order of an erased account is never captured.
 
 ## Acceptance
 
@@ -516,7 +523,7 @@ PowerChat purchase settling end to end after the cutover.
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.489.0
-- openvibe-sdk: v0.239.0
-- openvibe-shared: v4.494.0
+- openvibe-contracts: v0.495.0
+- openvibe-sdk: v0.244.0
+- openvibe-shared: v4.514.0
 <!-- versions:end -->
