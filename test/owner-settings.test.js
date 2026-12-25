@@ -167,9 +167,15 @@ const KEK = 'k1:' + crypto.randomBytes(32).toString('base64');
     });
 
     await check('a secret route is write-only and this namespace has no secret keys: 422, and no value is echoed', async () => {
-        const r = await t.call('PUT', `/internal/config/${NAMESPACE}/secrets/topup_fee_bps`, { cap: CAP, headers: headers(true), body: { value: 777, reason: 'x' } });
+        // The problem body echoes request_id and trace_id; random ids contain '777' about once in 80 runs, so this call
+        // sends fixed ids (hex without a 7) and the no-echo check below stays exact.
+        const traceId = '0123456890abcdef0123456890abcdef';
+        const requestId = 'req_owner_settings_secret_route';
+        const ids = { traceparent: `00-${traceId}-0123456890abcdef-01`, 'X-OpenVibe-Request-Id': requestId };
+        const r = await t.call('PUT', `/internal/config/${NAMESPACE}/secrets/topup_fee_bps`, { cap: CAP, headers: headers(true, ids), body: { value: 777, reason: 'x' } });
         assert.strictEqual(r.status, 422, r.text);
         assert.strictEqual(r.json.code, 'config.not_secret');
+        assert.deepStrictEqual([r.json.request_id, r.json.trace_id], [requestId, traceId]);
         assert.ok(!r.text.includes('777'));
         assert.ok(!t.logs.join('\n').includes('777'), 'a refused secret must not reach a log line');
         const ns = await summary();
