@@ -75,4 +75,15 @@ async function set(ctx, { streamer: streamerRef, tier: tierValue, priceCents, st
     return present(await find(db, streamer, tier));
 }
 
-module.exports = { list, set, priceFor, tierOf, find, present, STATUSES };
+/**
+ * Inside the erase transaction (server/account-data.js): updated_by names whoever set a price, the person a product acted
+ * for (on_behalf_of) as well, who need not be the creator. An erased account's id is cleared from other creators' tiers
+ * (its own tiers go with it); the price stays. Returns the rows changed.
+ */
+async function forget(t, subjects) {
+    const ids = [...new Set((subjects || []).map(String).filter(Boolean))];
+    if (!ids.length) return 0;
+    return Number(await t.exec('UPDATE subscription_tiers SET updated_by = NULL WHERE updated_by = ANY($1::text[])', [ids])) || 0;
+}
+
+module.exports = { list, set, priceFor, tierOf, find, present, forget, STATUSES };

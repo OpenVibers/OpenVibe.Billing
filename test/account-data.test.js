@@ -49,6 +49,13 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
                     "config_snapshots": "the owner-settings journal: the acting operator and key names, a configuration history rather than the account's own data",
                     "price_book": "the public price list: created_by is the operator who set a price, not a customer's record",
                     "promotions": "the owner's promotions: created_by is the operator who set one; a list audience's ids are taken out on erase (ops/promotions.js forget)",
+                    "ledger_entries.account_id": "a ledger account (accounts.id), not a person: who owns it is accounts.owner_subject; the person's balances are exported as balances.json and the journal is kept on erase",
+                    "account_balances.account_id": "a ledger account (accounts.id), not a person: who owns it is accounts.owner_subject; the person's balances are exported as balances.json and the journal is kept on erase",
+                    "credit_holds.account_id": "a ledger account (accounts.id), not a person: who owns it is accounts.owner_subject; the person's balances are exported as balances.json and the journal is kept on erase",
+                    "credit_settlements.account_id": "a ledger account (accounts.id), not a person: who owns it is accounts.owner_subject; the person's balances are exported as balances.json and the journal is kept on erase",
+                    "credit_sandbox_grants.account_id": "a ledger account (accounts.id), not a person: who owns it is accounts.owner_subject; the person's balances are exported as balances.json and the journal is kept on erase",
+                    "provider_accounts.account_id": "the row's own subject's account id at the payment provider (PowerChat), not a second person: the row goes with its subject on erase",
+                    "subscription_tiers.updated_by": "who set a creator's price (the product's service, or the person it acted for): not that person's record to export; an erased account's id is cleared from it (ops/tiers.js forget)",
                 },
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
@@ -134,6 +141,20 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         assert.ok(conf[0].body.retained.accounts >= 1);
         assert.notStrictEqual(await accountData.apply(del, { send }), 'erased', 'a redelivery never erases twice');
         await t.assertReconciled('after a deletion');
+    });
+
+    await check("the person who set another creator's tier price: their id is cleared on erase, the price stays", async () => {
+        const seller = t.user(160);
+        const setter = t.user(161);
+        const put = await t.call('PUT', `/api/v1/tiers/${seller.id}/1`, { cap: ['billing.tier.manage'], body: { price_cents: 400, on_behalf_of: setter }, headers: { 'Idempotency-Key': `tier-${crypto.randomUUID()}` } });
+        assert.strictEqual(put.status, 200, put.text);
+        const row = () => t.db.prepare('SELECT price_cents, updated_by FROM subscription_tiers WHERE streamer = ? AND tier = 1').get(seller.id);
+        assert.strictEqual((await row()).updated_by, setter.id, 'the price names who set it');
+        const del = envelope(`evt_${ulid()}`, 'network.account.deleted', { deletion_id: 'del_01JZ0000000000000000000DE6', subject: setter.id, requested_at: new Date(Date.now() - 30 * 86400000).toISOString(), deleted_at: new Date().toISOString() });
+        assert.strictEqual(await accountData.apply(del, { send }), 'erased');
+        const after = await row();
+        assert.strictEqual(after.updated_by, null, "the erased person's id is gone from the creator's tier");
+        assert.strictEqual(Number(after.price_cents), 400, "the creator's price stays");
     });
 
     await check('an erased member is never charged again: the membership and the Vibes subscription stop renewing', async () => {
