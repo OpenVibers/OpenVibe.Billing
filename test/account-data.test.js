@@ -896,6 +896,40 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         assert.deepStrictEqual(calls, [], 'Stripe no longer bills it: done');
     });
 
+    await check('a Stripe subscription the row no longer names that Stripe does not know (a key of another mode) is tried again, never done', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const { createStripe } = require('../server/providers/stripe');
+        const member = t.user(176);
+        const creator2 = t.user(177);
+        await stripeSubscription(member, creator2, 'sub_STRIPE_OTHER_MODE');
+        await stripeSubscription(member, creator2, 'sub_STRIPE_THIS_MODE');
+        await erase(member, 'F');
+        const seen = [];
+        let otherMode = true;
+        const fetchImpl = async (url, init) => {
+            seen.push(`${init.method} ${url.replace('http://stripe.fake', '')}`);
+            if (otherMode && url.endsWith('/sub_STRIPE_OTHER_MODE')) {
+                return { ok: false, status: 404, json: async () => ({ error: { message: "No such subscription: 'sub_STRIPE_OTHER_MODE'; a similar object exists in live mode, but a test mode key was used to make this request." } }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ id: url.split('/').pop(), status: 'active', cancel_at_period_end: init.method === 'POST' }) };
+        };
+        const stripe = createStripe({ secretKey: 'sk_test_fake', webhookSecret: 'whsec_fake', apiBase: 'http://stripe.fake', toleranceSec: 300 }, { fetchImpl });
+        const stoppedAt = async () => (await t.db.prepare("SELECT json_extract(metadata, '$.stripe_stopped_at') AS s FROM payment_intents WHERE json_extract(metadata, '$.stripe_subscription') = ?")
+            .get('sub_STRIPE_OTHER_MODE')).s;
+        const first = await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.ok(seen.includes('GET /subscriptions/sub_STRIPE_OTHER_MODE'), JSON.stringify(seen));
+        assert.strictEqual(first.failed, 1, `a 404 is no proof Stripe no longer bills it (${JSON.stringify(first)})`);
+        assert.strictEqual(await stoppedAt(), null, 'not recorded as stopped');
+        // The key of the mode that holds it: cancelled at Stripe on the next beat, then once.
+        otherMode = false; seen.length = 0;
+        assert.strictEqual((await subs.stopErasedAtStripe(t.ctx, { stripe })).canceled, 1);
+        assert.deepStrictEqual(seen, ['POST /subscriptions/sub_STRIPE_OTHER_MODE']);
+        assert.ok(await stoppedAt());
+        seen.length = 0;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(seen, [], 'once');
+    });
+
     // Review of f348ffc9, points 4 and 6: Network names at most 50 aliases with a deletion
     // (OpenVibe.Network server/identity/account-data.js); the 51st is found by asking it.
     const fifty = () => Array.from({ length: 50 }, () => `usr_${ulid()}`);

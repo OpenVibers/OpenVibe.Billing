@@ -161,14 +161,14 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
     }
 
     /**
-     * Read only: may Stripe still bill this subscription? false when it ended (canceled, incomplete_expired), is already
-     * cancelled at its period's end, or Stripe does not know it (404); a failure to ask throws (never read as "no").
+     * Read only: may Stripe still bill this subscription? false only when Stripe shows it ended (canceled,
+     * incomplete_expired) or already cancelled at its period's end; a failure to ask throws (never read as "no"). So does
+     * a 404: Stripe keeps every subscription it made, ended ones too, so one it does not know (an id its own webhook sent)
+     * means the key is of another mode or account, where it may still bill the card.
      * ops/subscriptions.js stopErasedAtStripe asks it after a refused cancellation.
      */
     async function stillBills(stripeSubscriptionId) {
-        let s;
-        try { s = await api('GET', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`); }
-        catch (e) { if (/ failed with 404:/.test(e.message)) return false; throw e; }
+        const s = await api('GET', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`);
         return !(s.status === 'canceled' || s.status === 'incomplete_expired' || s.cancel_at_period_end === true);
     }
 
