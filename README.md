@@ -430,7 +430,8 @@ deletion receipt names the account only); the aliases of erasures before that ta
 (`server/ops/erased.js`), and the Vibes renewals wait until that check has run. A subject that check never saw (an
 alias with nothing renewing then) is asked about once before anything charges it, is paid by a fan, captures a PayPal
 order or has its Stripe renewals lifted; while Network cannot answer that is `503 billing.erased_aliases_unchecked`.
-An approved PayPal order of an erased account is never captured.
+An approved PayPal order of an erased account is never captured. A second Stripe subscription for the same member and
+creator is cancelled at Stripe too, even when the subscription row names only the newer one.
 
 ## Acceptance
 

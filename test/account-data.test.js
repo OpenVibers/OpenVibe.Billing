@@ -825,6 +825,77 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         await t.assertReconciled('after a Stripe subscription handed to PowerChat');
     });
 
+    // A second Stripe checkout for the same pair (the same tier is allowed while one runs): its invoice names the newer
+    // Stripe subscription on the row, so the row no longer names the first one, which Stripe still bills.
+    const stripeSubscription = async (member, creator2, ref) => {
+        const intents = require('../server/ops/intents');
+        const subs = require('../server/ops/subscriptions');
+        const intent = await intents.create(t.ctx, { provider: 'stripe', kind: 'subscription', subject: member.id, streamer: creator2.id, auto_renew: true });
+        await intents.mergeMetadata(t.ctx, intent.id, { stripe_subscription: ref });   // checkout.session.completed
+        return await subs.pay(t.ctx, { subscriber: member.id, streamer: creator2.id, source: 'receipt', intentId: intent.id, autoRenew: true,
+            receipt: { provider: 'stripe', receiptRef: `stripe:in_${ulid()}`, paidCents: 499, feeCents: 0, providerRef: ref },
+            idempotencyKey: `stripe-second-${ulid()}`, actor: { principal: 'svc:test' } });
+    };
+    await check('two Stripe subscriptions for one pair: the erasure cancels the one the row no longer names at Stripe too, once', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(170);
+        const creator2 = t.user(171);
+        const fan2 = t.user(172);
+        const creator3 = t.user(173);
+        await stripeSubscription(member, creator2, 'sub_STRIPE_FIRST');
+        const second = await stripeSubscription(member, creator2, 'sub_STRIPE_SECOND');
+        assert.strictEqual(second.subscription.provider_ref, 'sub_STRIPE_SECOND', 'the row names the newer one only');
+        // Nobody erased: both left alone.
+        await stripeSubscription(fan2, creator3, 'sub_STRIPE_KEPT_1');
+        await stripeSubscription(fan2, creator3, 'sub_STRIPE_KEPT_2');
+        await erase(member, 'D');
+        const calls = [];
+        const asked = [];
+        let refuse = true;
+        let bills = true;
+        const stripe = {
+            enabled: true,
+            async cancelAtPeriodEnd(ref) { calls.push(ref); if (refuse && ref === 'sub_STRIPE_FIRST') throw new Error('Stripe 503'); },
+            async stillBills(ref) { asked.push(ref); if (bills === 'error') throw new Error('Stripe 503'); return bills; },
+        };
+        const first = await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls.sort(), ['sub_STRIPE_FIRST', 'sub_STRIPE_SECOND'], JSON.stringify(first));
+        assert.deepStrictEqual(asked, ['sub_STRIPE_FIRST'], 'a refusal asks whether Stripe still bills it');
+        assert.ok(first.failed >= 1, `Stripe still bills it: tried again (${JSON.stringify(first)})`);
+        // Stripe cannot be asked either: never read as "no longer billed".
+        calls.length = 0; asked.length = 0; bills = 'error';
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls, ['sub_STRIPE_FIRST'], 'the row the erasure already cancelled is not cancelled again');
+        refuse = false; calls.length = 0; bills = true;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls, ['sub_STRIPE_FIRST'], 'cancelled at Stripe once Stripe takes it');
+        calls.length = 0;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls, [], 'once');
+        assert.ok(!calls.concat(asked).some((r) => r.startsWith('sub_STRIPE_KEPT')), 'nobody erased: untouched');
+        await t.assertReconciled('after two Stripe subscriptions of one erased pair');
+    });
+
+    await check('a Stripe subscription the row no longer names that Stripe already ended is asked about once, not cancelled forever', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const creator2 = t.user(174);
+        const member = t.user(175);
+        await stripeSubscription(member, creator2, 'sub_STRIPE_ENDED');
+        await stripeSubscription(member, creator2, 'sub_STRIPE_NEWER');
+        await erase(creator2, 'E');
+        const calls = [];
+        const stripe = {
+            enabled: true,
+            async cancelAtPeriodEnd(ref) { calls.push(ref); if (ref === 'sub_STRIPE_ENDED') throw new Error('Stripe 400: subscription is canceled'); },
+            async stillBills(ref) { calls.push(`asked:${ref}`); return false; },
+        };
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls.sort(), ['asked:sub_STRIPE_ENDED', 'sub_STRIPE_ENDED', 'sub_STRIPE_NEWER'], 'the erased creator\'s too');
+        calls.length = 0;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls, [], 'Stripe no longer bills it: done');
+    });
+
     // Review of f348ffc9, points 4 and 6: Network names at most 50 aliases with a deletion
     // (OpenVibe.Network server/identity/account-data.js); the 51st is found by asking it.
     const fifty = () => Array.from({ length: 50 }, () => `usr_${ulid()}`);
