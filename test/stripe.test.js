@@ -119,6 +119,36 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual((await t.call('GET', `/api/v1/subscriptions/${sub.id}`)).json.subscription.status, 'canceled');
     });
 
+    await check('stillBills asks Stripe read only; ended or cancelled is "no", a failure to ask or an unknown id is never "no"', async () => {
+        const { createStripe } = require('../server/providers/stripe');
+        const seen = [];
+        let answer;
+        const fetchImpl = async (url, init) => {
+            seen.push([init.method, url, init.body]);
+            const [status, body] = answer;
+            return { ok: status < 300, status, json: async () => body };
+        };
+        const adapter = createStripe({ secretKey: 'sk_test_fake', webhookSecret: 'whsec_fake', apiBase: 'http://stripe.fake', toleranceSec: 300 }, { fetchImpl });
+        const cases = [
+            [[200, { id: 'sub_X', status: 'active', cancel_at_period_end: false }], true],
+            [[200, { id: 'sub_X', status: 'past_due', cancel_at_period_end: false }], true],
+            [[200, { id: 'sub_X', status: 'active', cancel_at_period_end: true }], false],
+            [[200, { id: 'sub_X', status: 'canceled' }], false],
+            [[200, { id: 'sub_X', status: 'incomplete_expired' }], false],
+            [[200, {}], true],
+        ];
+        for (const [a, want] of cases) {
+            answer = a;
+            assert.strictEqual(await adapter.stillBills('sub_X'), want, JSON.stringify(a));
+        }
+        answer = [500, { error: { message: 'stripe is down' } }];
+        await assert.rejects(adapter.stillBills('sub_X'), /failed with 500/);
+        // Stripe keeps ended subscriptions: one it does not know is a key of another mode or account, where it may bill.
+        answer = [404, { error: { message: "No such subscription: 'sub_X'; a similar object exists in live mode, but a test mode key was used to make this request." } }];
+        await assert.rejects(adapter.stillBills('sub_X'), /failed with 404/);
+        assert.ok(seen.every(([m, u, b]) => m === 'GET' && u === 'http://stripe.fake/subscriptions/sub_X' && b === undefined), JSON.stringify(seen));
+    });
+
     await t.close();
     done();
 })();

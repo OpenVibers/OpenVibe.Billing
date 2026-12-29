@@ -457,6 +457,32 @@ async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
         });
         out.canceled++;
     }
+    // Every other Stripe subscription a checkout of the pair started (its intent keeps the id: checkout.session.completed):
+    // a second Stripe checkout for the same pair (the same tier is allowed while one runs) names the newer one on the row,
+    // or an operator's receipt replaced the id, and Stripe still bills the card of the one no row names. It is cancelled at
+    // Stripe too, once (the intent records it). A refusal asks Stripe, read only, whether it still bills it: one Stripe
+    // shows ended is done; otherwise, or when Stripe cannot be asked or does not know it (a key of another mode or
+    // account), it is tried again on the next beat.
+    // One a row names is the loops' above.
+    const ref = "json_extract(i.metadata, '$.stripe_subscription')";
+    const others = await db.prepare(`SELECT i.id, ${ref} AS ref FROM payment_intents i
+        WHERE i.provider = 'stripe' AND i.kind = 'subscription' AND COALESCE(${ref}, '') <> ''
+          AND json_extract(i.metadata, '$.stripe_stopped_at') IS NULL
+          AND NOT EXISTS (SELECT 1 FROM subscriptions o WHERE o.provider_ref = ${ref})
+          AND (EXISTS (SELECT 1 FROM erased_subjects x WHERE x.subject = i.subject OR x.subject = i.streamer_subject)
+            OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = i.subject OR e.subject = i.streamer_subject)))
+        ORDER BY i.id LIMIT ?`).all(limit);
+    for (const other of others) {
+        if (!stripe || !stripe.enabled || typeof stripe.cancelAtPeriodEnd !== 'function') { out.skipped++; continue; }
+        try { await stripe.cancelAtPeriodEnd(other.ref); }
+        catch {
+            let bills = true;
+            try { if (typeof stripe.stillBills === 'function') bills = await stripe.stillBills(other.ref); } catch { bills = true; }
+            if (bills !== false) { out.failed++; continue; }
+        }
+        await intents.mergeMetadata(ctx, other.id, { stripe_stopped_at: iso(ctx.now()) });
+        out.canceled++;
+    }
     return out;
 }
 

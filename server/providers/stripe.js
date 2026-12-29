@@ -15,6 +15,7 @@
  *   charge.dispute.funds_withdrawn  chargeback
  *   customer.subscription.deleted   subscription ended at Stripe
  *   cancelAtPeriodEnd()         POST /subscriptions/:id cancel_at_period_end=true (Live never told Stripe)
+ *   stillBills()                GET /subscriptions/:id, read only: may Stripe still bill it
  */
 const crypto = require('crypto');
 const intents = require('../ops/intents');
@@ -160,6 +161,18 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
     }
 
     /**
+     * Read only: may Stripe still bill this subscription? false only when Stripe shows it ended (canceled,
+     * incomplete_expired) or already cancelled at its period's end; a failure to ask throws (never read as "no"). So does
+     * a 404: Stripe keeps every subscription it made, ended ones too, so one it does not know (an id its own webhook sent)
+     * means the key is of another mode or account, where it may still bill the card.
+     * ops/subscriptions.js stopErasedAtStripe asks it after a refused cancellation.
+     */
+    async function stillBills(stripeSubscriptionId) {
+        const s = await api('GET', `/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`);
+        return !(s.status === 'canceled' || s.status === 'incomplete_expired' || s.cancel_at_period_end === true);
+    }
+
+    /**
      * Payments closed (ops/payments-drain.js): withdraw a checkout session nobody finished, so it can no longer be paid.
      * A session already paid is left alone and answered 'complete': its checkout.session.completed settles it.
      */
@@ -193,7 +206,7 @@ function createStripe(cfg, { fetchImpl = globalThis.fetch } = {}) {
 
     // The hosted checkout page the wallet may follow to (the session's url), never the API host.
     const checkoutHosts = ['checkout.stripe.com'];
-    return { name: 'stripe', get enabled() { return isEnabled(); }, verify, parse, interpret, createCheckout, cancelAtPeriodEnd, closeCheckout, pauseRenewals, resumeRenewals, checkoutHosts };
+    return { name: 'stripe', get enabled() { return isEnabled(); }, verify, parse, interpret, createCheckout, cancelAtPeriodEnd, stillBills, closeCheckout, pauseRenewals, resumeRenewals, checkoutHosts };
 }
 
 module.exports = { createStripe };
