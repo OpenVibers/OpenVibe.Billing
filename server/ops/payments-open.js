@@ -18,11 +18,11 @@
 const { fail } = require('./common');
 
 const WORDS = Object.freeze({
-    title: 'We\u2019re not taking your money yet',
-    message: 'OpenVibe is open source and still being built. We\u2019ll turn payments on when it\u2019s worth paying for.',
+    title: 'Everything is free while we build OpenVibe',
+    message: 'Nobody is charged. When paying comes, it will be small and open.',
 });
 // Said only when Billing knows no provider was asked to take money for this request.
-const REFUSAL = 'We\u2019re not taking payments yet: OpenVibe is still being built. Nothing was charged.';
+const REFUSAL = 'Nothing was charged: payments are closed while OpenVibe is being built, and everything is free to use.';
 // Said for a checkout opened before payments closed, whose outcome the provider has not confirmed: never "nothing was charged".
 const UNCONFIRMED = 'We\u2019re not taking payments right now. This checkout was opened before we turned them off: if you finished paying, '
     + 'it is credited as soon as the provider confirms it. Do not start another payment.';
