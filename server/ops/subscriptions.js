@@ -426,8 +426,9 @@ async function stopForErasure(t, subjects, nowIso) {
  * Stripe had already started renews the row, and the next beat cancels it again.
  * A row a release before this one handed to another provider while Stripe still billed it (a PowerChat or Vibes payment
  * for the pair replaced provider 'stripe' but kept the Stripe id, pay() keepStripe) is cancelled at Stripe too: its
- * provider_ref is a Stripe subscription id (sub_…) the pair paid a Stripe invoice under. Once Stripe accepts, the row is
- * Stripe's again, told to cancel, and neither query finds it again.
+ * provider_ref is a Stripe subscription id (sub_…) the pair paid a Stripe invoice under, or the Live import brought the
+ * row in with it (legacy_live_id: its Stripe payments are Live's history, so before its first Billing invoice the pair has
+ * no Stripe transaction here). Once Stripe accepts, the row is Stripe's again, told to cancel, and neither query finds it again.
  */
 async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
     const { db } = ctx;
@@ -438,7 +439,8 @@ async function stopErasedAtStripe(ctx, adapters, { limit = 200 } = {}) {
           OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer)))
         ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
     const handedOver = (await db.prepare(`SELECT s.* FROM subscriptions s WHERE s.provider <> 'stripe' AND left(s.provider_ref, 4) = 'sub_'
-        AND EXISTS (SELECT 1 FROM transactions x WHERE x.type = 'subscription' AND x.provider = 'stripe' AND x.from_subject = s.subscriber AND x.to_subject = s.streamer)
+        AND (s.legacy_live_id IS NOT NULL
+          OR EXISTS (SELECT 1 FROM transactions x WHERE x.type = 'subscription' AND x.provider = 'stripe' AND x.from_subject = s.subscriber AND x.to_subject = s.streamer))
         AND (EXISTS (SELECT 1 FROM erased_subjects x WHERE x.subject = s.subscriber OR x.subject = s.streamer)
           OR EXISTS (SELECT 1 FROM account_data_events e WHERE e.kind = 'deletion' AND (e.subject = s.subscriber OR e.subject = s.streamer)))
         ORDER BY s.id LIMIT ?`).all(limit)).map(parse);
