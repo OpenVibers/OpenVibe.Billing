@@ -825,6 +825,75 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
         await t.assertReconciled('after a Stripe subscription handed to PowerChat');
     });
 
+    // The same for a row the Live import brought in (server/importer/live.js): its Stripe payments are Live's history
+    // ('import' transactions), so before its first Billing invoice the pair has no Stripe transaction here at all.
+    await check('an imported Stripe subscription an earlier release handed to PowerChat is still cancelled at Stripe once, after the erasure', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const member = t.user(178);
+        const creator2 = t.user(179);
+        await stripeRow('sub_imported_handed', member, creator2, 'sub_STRIPE_IMPORTED_HANDED', new Date(t.ctx.now() + 20 * 86400000).toISOString());
+        await t.db.exec("UPDATE subscriptions SET legacy_live_id = 990178, provider = 'powerchat', route = 'site' WHERE id = 'sub_imported_handed'");
+        // Control: a row Billing made itself, with a sub_ id but no Stripe invoice for the pair, is not sent to Stripe.
+        const other = t.user(180);
+        await stripeRow('sub_not_stripe', other, creator2, 'sub_NOT_A_STRIPE_PAIR', new Date(t.ctx.now() + 20 * 86400000).toISOString());
+        await t.db.exec("UPDATE subscriptions SET provider = 'powerchat', route = 'site' WHERE id = 'sub_not_stripe'");
+        assert.strictEqual(Number(await t.db.value("SELECT COUNT(*)::int FROM transactions WHERE provider = 'stripe' AND from_subject = $1", [member.id])), 0, 'no Stripe transaction here');
+        await erase(member, 'G');
+        await erase(other, 'H');
+        const calls = [];
+        const stripe = { enabled: true, async cancelAtPeriodEnd(ref) { calls.push(ref); } };
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.deepStrictEqual(calls.filter((r) => r === 'sub_STRIPE_IMPORTED_HANDED'), ['sub_STRIPE_IMPORTED_HANDED'], `cancelled at Stripe: ${JSON.stringify(calls)}`);
+        assert.ok(!calls.includes('sub_NOT_A_STRIPE_PAIR'), JSON.stringify(calls));
+        const row = await subs.find(t.db, 'sub_imported_handed');
+        assert.ok(row.provider === 'stripe' && row.cancel_at_period_end && !row.auto_renew, JSON.stringify(row));
+        calls.length = 0;
+        await subs.stopErasedAtStripe(t.ctx, { stripe });
+        assert.ok(!calls.includes('sub_STRIPE_IMPORTED_HANDED'), 'once');
+        await t.assertReconciled('after an imported Stripe subscription handed to PowerChat');
+    });
+
+    // Live's history holds Stripe subscriptions Stripe ended long ago; one handed to PowerChat keeps its Stripe id, and
+    // Stripe refuses to cancel it. A refusal asks Stripe, read only, whether it still bills it: one Stripe shows ended is
+    // done, so it is neither refused every beat forever nor keeps a row Stripe still bills out of the beat's batch.
+    await check('an imported handed-over Stripe subscription Stripe already ended is asked about, settled once, and does not hold back one Stripe still bills', async () => {
+        const subs = require('../server/ops/subscriptions');
+        const ended = t.user(181);
+        const creator2 = t.user(182);
+        const billed = t.user(183);
+        const end = new Date(t.ctx.now() + 20 * 86400000).toISOString();
+        await stripeRow('sub_00_import_ended', ended, creator2, 'sub_STRIPE_IMPORT_ENDED', end);
+        await t.db.exec("UPDATE subscriptions SET legacy_live_id = 990181, provider = 'powerchat', route = 'site' WHERE id = 'sub_00_import_ended'");
+        await stripeRow('sub_zz_import_billed', billed, creator2, 'sub_STRIPE_IMPORT_BILLED', end);
+        await t.db.exec("UPDATE subscriptions SET legacy_live_id = 990183, provider = 'powerchat', route = 'site' WHERE id = 'sub_zz_import_billed'");
+        await erase(ended, 'K');
+        await erase(billed, 'M');
+        const mine = (r) => r.includes('sub_STRIPE_IMPORT_');
+        const calls = [];
+        let bills = 'error';
+        const stripe = {
+            enabled: true,
+            async cancelAtPeriodEnd(ref) { calls.push(ref); if (ref === 'sub_STRIPE_IMPORT_ENDED') throw new Error('Stripe 400: this subscription is canceled'); },
+            async stillBills(ref) { calls.push(`asked:${ref}`); if (bills === 'error') throw new Error('Stripe 503'); return bills; },
+        };
+        // One row a beat, as when more than a batch of such rows wait.
+        const beat = async () => { calls.length = 0; return await subs.stopErasedAtStripe(t.ctx, { stripe }, { limit: 1 }); };
+        let out = await beat();
+        assert.deepStrictEqual(calls.filter(mine), ['sub_STRIPE_IMPORT_ENDED', 'asked:sub_STRIPE_IMPORT_ENDED'], JSON.stringify(calls));
+        assert.ok(out.failed >= 1, `Stripe cannot be asked: never read as ended (${JSON.stringify(out)})`);
+        assert.strictEqual((await subs.find(t.db, 'sub_00_import_ended')).provider, 'powerchat', 'nothing changed');
+        bills = false;
+        await beat();
+        assert.deepStrictEqual(calls.filter(mine), ['sub_STRIPE_IMPORT_ENDED', 'asked:sub_STRIPE_IMPORT_ENDED'], JSON.stringify(calls));
+        const settled = await subs.find(t.db, 'sub_00_import_ended');
+        assert.ok(settled.provider === 'stripe' && settled.cancel_at_period_end && !settled.auto_renew, JSON.stringify(settled));
+        await beat();
+        assert.deepStrictEqual(calls.filter(mine), ['sub_STRIPE_IMPORT_BILLED'], `the one Stripe still bills is reached: ${JSON.stringify(calls)}`);
+        await beat();
+        assert.deepStrictEqual(calls.filter(mine), [], 'each once');
+        await t.assertReconciled('after an imported Stripe subscription Stripe already ended');
+    });
+
     // A second Stripe checkout for the same pair (the same tier is allowed while one runs): its invoice names the newer
     // Stripe subscription on the row, so the row no longer names the first one, which Stripe still bills.
     const stripeSubscription = async (member, creator2, ref) => {
